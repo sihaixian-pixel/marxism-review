@@ -1,0 +1,198 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  gradeObjectiveAnswer,
+  filterQuestions,
+  buildMockExam,
+  scoreMockExam,
+  renderClozeSegments,
+  globalSearch,
+} from "../js/engine.js";
+import { createStore } from "../js/store.js";
+
+function makeMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+test("gradeObjectiveAnswer supports dual/official/textbook modes on errata single choice", () => {
+  const qErr = {
+    id: "S91",
+    type: "single",
+    officialAnswer: "B",
+    recommendedAnswer: "D",
+    errata: "原题库标 B，按 2023 版教材应为 D。",
+  };
+
+  // Dual inclusive mode (default)
+  const rDualRec = gradeObjectiveAnswer(qErr, "D", "dual");
+  assert.equal(rDualRec.isCorrect, true);
+  assert.equal(rDualRec.isTextbookOnlyMatch, true);
+
+  const rDualOff = gradeObjectiveAnswer(qErr, "B", "dual");
+  assert.equal(rDualOff.isCorrect, true);
+  assert.equal(rDualOff.isOfficialOnlyMatch, true);
+
+  assert.equal(gradeObjectiveAnswer(qErr, "A", "dual").isCorrect, false);
+
+  // Strict official mode
+  assert.equal(gradeObjectiveAnswer(qErr, "B", "official").isCorrect, true);
+  assert.equal(gradeObjectiveAnswer(qErr, "D", "official").isCorrect, false);
+
+  // Strict textbook mode
+  assert.equal(gradeObjectiveAnswer(qErr, "D", "textbook").isCorrect, true);
+  assert.equal(gradeObjectiveAnswer(qErr, "B", "textbook").isCorrect, false);
+});
+
+test("gradeObjectiveAnswer grades multi-choice all-or-nothing with missing/wrong details", () => {
+  const qMulti = {
+    id: "M10",
+    type: "multi",
+    officialAnswer: "ABCD",
+    recommendedAnswer: "ABCD",
+    errata: null,
+  };
+  const partial = gradeObjectiveAnswer(qMulti, ["A", "B"], "dual");
+  assert.equal(partial.isCorrect, false);
+  assert.deepEqual(partial.missed, ["C", "D"]);
+  assert.deepEqual(partial.wrongPicked, []);
+
+  const extra = gradeObjectiveAnswer(
+    { id: "M11", type: "multi", officialAnswer: "AC", recommendedAnswer: "AC", errata: null },
+    ["A", "B", "C"],
+    "dual"
+  );
+  assert.equal(extra.isCorrect, false);
+  assert.deepEqual(extra.wrongPicked, ["B"]);
+  assert.deepEqual(extra.missed, []);
+
+  const exact = gradeObjectiveAnswer(qMulti, ["D", "A", "C", "B"], "dual");
+  assert.equal(exact.isCorrect, true);
+  assert.equal(exact.normalizedChoice, "ABCD");
+});
+
+test("filterQuestions respects dedup, topic, principle, errata, wrong, unanswered, and bookmark filters", () => {
+  const qs = [
+    { id: "S1", num: 1, type: "single", topicId: 1, principleIds: [], isPrimary: true, errata: null },
+    { id: "S2", num: 2, type: "single", topicId: 4, principleIds: [1], isPrimary: true, errata: "勘误" },
+    { id: "S3", num: 3, type: "single", topicId: 4, principleIds: [1], isPrimary: false, errata: null },
+  ];
+  const progress = {
+    answers: { S1: { choice: "A", isCorrect: false } },
+    bookmarks: { S2: true },
+    wrongIds: { S1: true },
+  };
+
+  assert.deepEqual(filterQuestions(qs, { dedup: true }, progress).map((q) => q.id), ["S1", "S2"]);
+  assert.deepEqual(filterQuestions(qs, { dedup: false }, progress).map((q) => q.id), ["S1", "S2", "S3"]);
+  assert.deepEqual(filterQuestions(qs, { dedup: false, topicId: 4 }, progress).map((q) => q.id), ["S2", "S3"]);
+  assert.deepEqual(filterQuestions(qs, { dedup: false, status: "errata" }, progress).map((q) => q.id), ["S2"]);
+  assert.deepEqual(filterQuestions(qs, { dedup: false, status: "wrong" }, progress).map((q) => q.id), ["S1"]);
+  assert.deepEqual(filterQuestions(qs, { dedup: false, status: "bookmarked" }, progress).map((q) => q.id), ["S2"]);
+  assert.deepEqual(filterQuestions(qs, { dedup: false, status: "unanswered" }, progress).map((q) => q.id), ["S2", "S3"]);
+});
+
+test("buildMockExam and scoreMockExam compute exact 100-point split (30+40+30)", () => {
+  const singles = Array.from({ length: 40 }, (_, i) => ({
+    id: `S${i + 1}`,
+    num: i + 1,
+    type: "single",
+    isPrimary: true,
+    officialAnswer: "A",
+    recommendedAnswer: "A",
+    errata: null,
+  }));
+  const multis = Array.from({ length: 30 }, (_, i) => ({
+    id: `M${i + 1}`,
+    num: i + 1,
+    type: "multi",
+    isPrimary: true,
+    officialAnswer: "AB",
+    recommendedAnswer: "AB",
+    errata: null,
+  }));
+  const essays = Array.from({ length: 10 }, (_, i) => ({
+    id: `E${i + 1}`,
+    num: i + 1,
+    isRecentHotspot: i >= 7,
+    subQuestions: [
+      { keyPoints: ["点1", "点2", "点3"] },
+      { keyPoints: ["点4", "点5"] },
+    ],
+  }));
+
+  const exam = buildMockExam({ singles, multis, essays }, { singleCount: 30, multiCount: 20, essayCount: 2, preferHotspotEssays: true });
+  assert.equal(exam.singles.length, 30);
+  assert.equal(exam.multis.length, 20);
+  assert.equal(exam.essays.length, 2);
+
+  // Answer 20 singles right (20 pts), 10 multis right (20 pts), essay self-eval 15 + 10 = 25 pts -> total 65 / 100
+  const userAnswers = {};
+  exam.singles.forEach((q, idx) => { userAnswers[q.id] = idx < 20 ? "A" : "B"; });
+  exam.multis.forEach((q, idx) => { userAnswers[q.id] = idx < 10 ? "AB" : "A"; });
+  const essayScores = { [exam.essays[0].id]: 15, [exam.essays[1].id]: 10 };
+
+  const result = scoreMockExam(exam, userAnswers, essayScores, "dual");
+  assert.equal(result.singleScore, 20);
+  assert.equal(result.multiScore, 20);
+  assert.equal(result.objectiveScore, 40);
+  assert.equal(result.essayScore, 25);
+  assert.equal(result.totalScore, 65);
+  assert.equal(result.maxScore, 100);
+  assert.equal(result.wrongObjectiveIds.length, 20);
+});
+
+test("renderClozeSegments splits {{keyword}} tokens cleanly without losing text", () => {
+  const segs = renderClozeSegments("世界统一于{{物质性}}，坚持{{一切从实际出发}}。");
+  assert.deepEqual(segs, [
+    { type: "text", value: "世界统一于" },
+    { type: "cloze", value: "物质性", index: 0 },
+    { type: "text", value: "，坚持" },
+    { type: "cloze", value: "一切从实际出发", index: 1 },
+    { type: "text", value: "。" },
+  ]);
+});
+
+test("globalSearch matches question numbers like 单选91 and Chinese keywords across all collections", () => {
+  const dataset = {
+    singles: [{ id: "S91", num: 91, stem: "作为中国共产党的指导思想", options: { A: "甲", B: "乙", C: "丙", D: "丁" }, explanation: { basis: "教材", options: "排错" } }],
+    multis: [{ id: "M10", num: 10, stem: "改革的性质", options: { A: "自我完善", B: "乙", C: "丙", D: "丁" }, explanation: { basis: "改革", options: "" } }],
+    essays: [{ id: "E100", num: 100, title: "人工智能发展与监管", materials: [{ label: "材料", text: "人工智能" }], subQuestions: [{ question: "为何监管" }] }],
+    knowledge: {
+      topics: [{ id: 1, code: "专题一", title: "马克思主义", items: [{ num: "1", heading: "来源", points: ["德国古典哲学"] }] }],
+      principles: [{ id: 1, title: "世界的物质统一性原理", principleText: "物质性", methodology: "实事求是" }],
+    },
+  };
+  const byNum = globalSearch(dataset, "单选91");
+  assert.equal(byNum.singles.length, 1);
+  assert.equal(byNum.singles[0].id, "S91");
+
+  const byKw = globalSearch(dataset, "人工智能");
+  assert.equal(byKw.essays.length, 1);
+  assert.equal(byKw.essays[0].id, "E100");
+});
+
+test("store handles corrupted localStorage gracefully and supports JSON export/import", () => {
+  const storage = makeMemoryStorage();
+  storage.setItem("marxism_review_state_v1", "{bad json!!");
+  const store = createStore(storage);
+  assert.equal(store.getState().settings.gradingMode, "dual");
+
+  store.recordAnswer("S1", "A", false);
+  store.toggleBookmark("S1");
+  store.setEssayStatus("E1", "mastered");
+  assert.equal(store.getState().wrongIds["S1"], true);
+  assert.equal(store.getState().bookmarks["S1"], true);
+  assert.equal(store.getState().essayStatus["E1"], "mastered");
+
+  const exported = store.exportJSON();
+  const store2 = createStore(makeMemoryStorage());
+  assert.equal(store2.importJSON("{invalid"), false);
+  assert.equal(store2.importJSON(exported), true);
+  assert.equal(store2.getState().bookmarks["S1"], true);
+  assert.equal(store2.getState().essayStatus["E1"], "mastered");
+});

@@ -1,0 +1,998 @@
+import { gradeObjectiveAnswer, filterQuestions, buildMockExam, scoreMockExam } from "./engine.js";
+
+export function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getTopicLabel(meta, topicId) {
+  const t = (meta.topics || []).find((x) => x.id === Number(topicId));
+  return t ? `${t.code} · ${t.short || t.title}` : `专题 ${topicId}`;
+}
+
+function getPrincipleTitle(meta, pid) {
+  const p = (meta.principles || []).find((x) => x.id === Number(pid));
+  return p ? `原理${p.id}：${p.title}` : `原理${pid}`;
+}
+
+export function createQuizController({ data, store, ui }) {
+  const quizState = {
+    mode: "single", // "single" | "multi"
+    topicId: 0,
+    principleId: 0,
+    status: "all", // "all" | "unanswered" | "wrong" | "bookmarked" | "errata"
+    index: 0,
+    pendingMulti: new Set(),
+    filtered: [],
+  };
+
+  // Mock exam state
+  const mockState = {
+    phase: "setup", // "setup" | "running" | "result"
+    exam: null,
+    answers: {},
+    essayScores: {},
+    essayChecks: {},
+    startedAt: 0,
+    durationSec: 90 * 60,
+    timerId: null,
+    config: { singleCount: 30, multiCount: 20, essayCount: 2, dedup: true, preferHotspotEssays: true, wrongOnly: false },
+  };
+
+  function refreshFiltered(preserveId = null) {
+    const src = quizState.mode === "single" ? data.singles : data.multis;
+    const st = store.getState();
+    quizState.filtered = filterQuestions(
+      src,
+      {
+        dedup: st.settings.dedup,
+        topicId: quizState.topicId || null,
+        principleId: quizState.principleId || null,
+        status: quizState.status,
+      },
+      st
+    );
+    if (preserveId) {
+      const idx = quizState.filtered.findIndex((q) => q.id === preserveId);
+      if (idx >= 0) {
+        quizState.index = idx;
+        return;
+      }
+    }
+    if (quizState.index >= quizState.filtered.length) {
+      quizState.index = Math.max(0, quizState.filtered.length - 1);
+    }
+  }
+
+  function openQuiz(mode, opts = {}) {
+    quizState.mode = mode;
+    quizState.topicId = opts.topicId ?? 0;
+    quizState.principleId = opts.principleId ?? 0;
+    quizState.status = opts.status ?? "all";
+    quizState.pendingMulti.clear();
+
+    if (opts.questionId) {
+      // If jumping to a non-primary duplicate while dedup is on, turn off dedup temporarily if not found
+      refreshFiltered(opts.questionId);
+      if (!quizState.filtered.some((q) => q.id === opts.questionId)) {
+        store.updateSetting("dedup", false);
+        refreshFiltered(opts.questionId);
+      }
+    } else {
+      refreshFiltered();
+      if (!opts.topicId && !opts.principleId && quizState.status === "all") {
+        const saved = store.getState().lastPos[mode] || 0;
+        quizState.index = Math.min(saved, Math.max(0, quizState.filtered.length - 1));
+      } else {
+        quizState.index = 0;
+      }
+    }
+  }
+
+  function getCurrentQuestion() {
+    return quizState.filtered[quizState.index] || null;
+  }
+
+  function renderQuizView(container) {
+    refreshFiltered(getCurrentQuestion()?.id);
+    const st = store.getState();
+    const { dedup, reciteMode, autoAdvance, gradingMode } = st.settings;
+    const isSingle = quizState.mode === "single";
+    const totalRaw = isSingle ? data.singles.length : data.multis.length;
+    const errataCount = (isSingle ? data.singles : data.multis).filter((q) => q.errata).length;
+    const q = getCurrentQuestion();
+
+    const topicOptions = (data.meta.topics || [])
+      .map(
+        (t) =>
+          `<option value="${t.id}" ${Number(quizState.topicId) === t.id ? "selected" : ""}>${esc(t.code)} · ${esc(t.short || t.title)}</option>`
+      )
+      .join("");
+
+    const modeTabs = `
+      <div class="toolbar">
+        <div class="pill-scroll">
+          <button type="button" class="pill ${isSingle ? "active" : ""}" data-qmode="single">单选题 (${data.singles.length})</button>
+          <button type="button" class="pill ${!isSingle ? "active" : ""}" data-qmode="multi">多选题 (${data.multis.length})</button>
+          <button type="button" class="pill" data-goto="mock">模拟测验</button>
+        </div>
+        <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="toggle-chip ${dedup ? "on" : ""}" id="btnToggleDedup" title="仅合并题干与选项实质相同的纯重复题">
+            <span class="toggle-dot"></span>去重精刷 ${dedup ? "开" : "关"}
+          </button>
+          <button type="button" class="toggle-chip ${reciteMode ? "on" : ""}" id="btnToggleRecite" title="背题模式直接亮出答案与解析">
+            <span class="toggle-dot"></span>背题模式 ${reciteMode ? "开" : "关"}
+          </button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <select class="select-ctrl" id="quizTopicSelect" aria-label="按专题筛选">
+          <option value="0">全部 15 个专题</option>
+          ${topicOptions}
+        </select>
+        ${
+          quizState.principleId
+            ? `<button type="button" class="pill active" id="btnClearPrinciple">${esc(getPrincipleTitle(data.meta, quizState.principleId))} ✕</button>`
+            : ""
+        }
+        <div class="pill-scroll">
+          <button type="button" class="pill ${quizState.status === "all" ? "active" : ""}" data-qstatus="all">全部</button>
+          <button type="button" class="pill ${quizState.status === "unanswered" ? "active" : ""}" data-qstatus="unanswered">未做</button>
+          <button type="button" class="pill ${quizState.status === "wrong" ? "active" : ""}" data-qstatus="wrong">错题</button>
+          <button type="button" class="pill ${quizState.status === "bookmarked" ? "active" : ""}" data-qstatus="bookmarked">收藏</button>
+          ${
+            errataCount > 0
+              ? `<button type="button" class="pill pill-crimson ${quizState.status === "errata" ? "active" : ""}" data-qstatus="errata">勘误题 (${errataCount})</button>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+
+    if (!q) {
+      container.innerHTML = `
+        <div class="stage-inner">
+          ${modeTabs}
+          <div class="sheet empty-state">
+            <h3>当前筛选条件下没有题目</h3>
+            <p>可以切换筛选条件或关闭「去重精刷」查看全部 ${totalRaw} 题。</p>
+            <button type="button" class="btn btn-primary" id="btnResetQuizFilters">恢复查看全部题目</button>
+          </div>
+        </div>
+      `;
+      bindQuizEvents(container);
+      return;
+    }
+
+    const ansRec = st.answers[q.id] || null;
+    const isAnswered = Boolean(ansRec);
+    const showResult = reciteMode || isAnswered;
+    const isBookmarked = Boolean(st.bookmarks[q.id]);
+    const graded = isAnswered ? gradeObjectiveAnswer(q, ansRec.choice, gradingMode) : null;
+    const displayTarget = gradingMode === "official" ? q.officialAnswer : q.recommendedAnswer || q.officialAnswer;
+
+    const optionsHtml = ["A", "B", "C", "D"]
+      .map((letter) => {
+        const text = q.options[letter] || "";
+        let cls = "option-btn";
+        let tag = "";
+
+        if (showResult) {
+          const inTarget = displayTarget.includes(letter);
+          const inOfficial = q.officialAnswer.includes(letter);
+          const picked = isAnswered && ansRec.choice.includes(letter);
+
+          if (reciteMode && !isAnswered) {
+            if (inTarget) {
+              cls += " opt-correct";
+              tag = `<span class="option-tag option-tag-ok">正确</span>`;
+            }
+          } else if (isAnswered) {
+            if (picked && (inTarget || (gradingMode === "dual" && inOfficial))) {
+              cls += " opt-correct";
+              tag = `<span class="option-tag option-tag-ok">正确</span>`;
+            } else if (picked) {
+              cls += " opt-wrong";
+              tag = `<span class="option-tag option-tag-err">误选</span>`;
+            } else if (inTarget) {
+              cls += q.type === "multi" ? " opt-missed" : " opt-correct";
+              tag = `<span class="option-tag ${q.type === "multi" ? "option-tag-miss" : "option-tag-ok"}">${q.type === "multi" ? "漏选" : "正解"}</span>`;
+            }
+          }
+        } else if (!isSingle && quizState.pendingMulti.has(letter)) {
+          cls += " selected";
+        }
+
+        const disabled = showResult && !reciteMode ? "disabled" : "";
+        return `
+          <button type="button" class="${cls}" data-opt="${letter}" ${disabled}>
+            <span class="option-key">${letter}</span>
+            <span class="option-text">${esc(text)}</span>
+            ${tag}
+          </button>
+        `;
+      })
+      .join("");
+
+    let statusBadgeHtml = "";
+    if (isAnswered && graded) {
+      if (graded.isCorrect) {
+        const extra = graded.isTextbookOnlyMatch
+          ? "教材核对正确（机考请留意原答案）"
+          : graded.isOfficialOnlyMatch
+          ? "符合原题库答案（详见下方勘误）"
+          : "回答正确";
+        statusBadgeHtml = `<span class="answer-status-pill badge-green">${extra}</span>`;
+      } else {
+        statusBadgeHtml = `<span class="answer-status-pill badge-crimson">你的选择：${esc(ansRec.choice)}（答错已收错题本）</span>`;
+      }
+    }
+
+    const errataHtml = q.errata
+      ? `
+        <div class="errata-banner">
+          <div class="errata-banner-head">
+            <span>⚠️ 原题库勘误双标提醒</span>
+            <span class="badge badge-slate">原题库答案：${esc(q.officialAnswer)}</span>
+            <span class="badge badge-green">2023教材核对：${esc(q.recommendedAnswer)}</span>
+          </div>
+          <div>${esc(q.errata)}</div>
+        </div>
+      `
+      : "";
+
+    const explanationHtml = showResult
+      ? `
+        <div class="explanation-box">
+          ${errataHtml}
+          <div class="answer-summary-row">
+            <span>参考答案：<strong class="answer-letter">${esc(q.recommendedAnswer)}</strong>${
+              q.errata ? `（原题库：${esc(q.officialAnswer)}）` : ""
+            }</span>
+            ${statusBadgeHtml}
+            ${
+              isAnswered
+                ? `<button type="button" class="btn-ghost-sm" id="btnRedoOne" style="margin-left:auto;">重做本题</button>`
+                : ""
+            }
+          </div>
+          <div class="exp-block"><strong>教材依据：</strong>${esc(q.explanation?.basis || "")}</div>
+          <div class="exp-block"><strong>选项排错：</strong>${esc(q.explanation?.options || "")}</div>
+          ${q.explanation?.tip ? `<div class="exp-tip"><strong>记忆技巧：</strong>${esc(q.explanation.tip)}</div>` : ""}
+          <div class="exp-links">
+            <button type="button" class="link-chip" data-jump-topic="${q.topicId}">复习 ${esc(getTopicLabel(data.meta, q.topicId))}</button>
+            ${(q.principleIds || [])
+              .map(
+                (pid) =>
+                  `<button type="button" class="link-chip" data-jump-principle="${pid}">${esc(getPrincipleTitle(data.meta, pid))}</button>`
+              )
+              .join("")}
+            ${
+              st.wrongIds[q.id]
+                ? `<button type="button" class="link-chip" id="btnRemoveWrong" style="color:var(--green);">已掌握，移出错题本</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `
+      : "";
+
+    const multiActionHtml =
+      !isSingle && !showResult
+        ? `
+        <div class="multi-submit-row">
+          <span class="multi-hint">多选至少选 2 项（原题库规则：多选或少选均不得分）</span>
+          <button type="button" class="btn btn-primary" id="btnSubmitMulti" ${quizState.pendingMulti.size < 2 ? "disabled" : ""}>
+            确认提交 (${quizState.pendingMulti.size} 项)
+          </button>
+        </div>
+      `
+        : "";
+
+    const dupPill =
+      q.duplicatePeers && q.duplicatePeers.length > 0
+        ? `<span class="badge badge-slate" title="去重精刷模式已自动合并这些完全重复的原题">同题：${esc(q.duplicatePeers.join(", "))}</span>`
+        : "";
+
+    container.innerHTML = `
+      <div class="stage-inner">
+        ${modeTabs}
+        <article class="quiz-card" id="quizCardSwipe">
+          <div class="quiz-meta-bar">
+            <span class="badge badge-cobalt">${isSingle ? "单选" : "多选"} #${q.num}</span>
+            <span class="badge badge-slate">${esc(getTopicLabel(data.meta, q.topicId))}</span>
+            ${q.errata ? `<span class="badge badge-crimson">含勘误</span>` : ""}
+            ${dupPill}
+            <div class="quiz-meta-right">
+              <button type="button" class="bookmark-btn ${isBookmarked ? "saved" : ""}" id="btnBookmarkQ">
+                ${isBookmarked ? "★ 已收藏" : "☆ 收藏"}
+              </button>
+            </div>
+          </div>
+
+          <h2 class="quiz-stem">${q.num}. ${esc(q.stem)}</h2>
+          ${q.printNote ? `<div class="quiz-print-note">原卷校对说明：${esc(q.printNote)}</div>` : ""}
+
+          <div class="option-list">${optionsHtml}</div>
+          ${multiActionHtml}
+          ${explanationHtml}
+        </article>
+
+        <div class="quiz-nav-bar">
+          <button type="button" class="btn btn-outline" id="btnPrevQ" ${quizState.index <= 0 ? "disabled" : ""}>上一题</button>
+          <div class="quiz-nav-center">
+            <button type="button" class="btn btn-soft btn-sm" id="btnOpenSheet">题卡 ${quizState.index + 1} / ${quizState.filtered.length}</button>
+            ${
+              isSingle
+                ? `<button type="button" class="btn-ghost-sm" id="btnToggleAuto" title="答对后自动跳下一题">${autoAdvance ? "自动跳题:开" : "自动跳题:关"}</button>`
+                : ""
+            }
+          </div>
+          <button type="button" class="btn btn-primary" id="btnNextQ" ${
+            quizState.index >= quizState.filtered.length - 1 ? "disabled" : ""
+          }>下一题</button>
+        </div>
+
+        <div class="shortcut-bar">
+          快捷键：<kbd>A</kbd>-<kbd>D</kbd> 或 <kbd>1</kbd>-<kbd>4</kbd> 选选项 · <kbd>Enter</kbd> 提交/下一题 · <kbd>←</kbd><kbd>→</kbd> 切题 · <kbd>S</kbd> 收藏 · <kbd>M</kbd> 背题 · <kbd>G</kbd> 题卡
+        </div>
+      </div>
+    `;
+
+    bindQuizEvents(container);
+    attachSwipe(container.querySelector("#quizCardSwipe"));
+  }
+
+  function handleSelectOption(letter, container) {
+    const q = getCurrentQuestion();
+    if (!q) return;
+    const st = store.getState();
+    if (st.settings.reciteMode || st.answers[q.id]) return;
+
+    if (q.type === "single") {
+      const g = gradeObjectiveAnswer(q, letter, st.settings.gradingMode);
+      store.recordAnswer(q.id, letter, g.isCorrect);
+      renderQuizView(container);
+      if (g.isCorrect && !q.errata && st.settings.autoAdvance && quizState.index < quizState.filtered.length - 1) {
+        setTimeout(() => {
+          quizState.index += 1;
+          saveLastPos();
+          renderQuizView(container);
+        }, 650);
+      }
+    } else {
+      if (quizState.pendingMulti.has(letter)) quizState.pendingMulti.delete(letter);
+      else quizState.pendingMulti.add(letter);
+      renderQuizView(container);
+    }
+  }
+
+  function submitMulti(container) {
+    const q = getCurrentQuestion();
+    if (!q || q.type !== "multi" || quizState.pendingMulti.size < 2) return;
+    const choice = [...quizState.pendingMulti].sort().join("");
+    const g = gradeObjectiveAnswer(q, choice, store.getState().settings.gradingMode);
+    quizState.pendingMulti.clear();
+    store.recordAnswer(q.id, choice, g.isCorrect);
+    renderQuizView(container);
+  }
+
+  function saveLastPos() {
+    if (!quizState.topicId && !quizState.principleId && quizState.status === "all") {
+      store.setLastPos(quizState.mode, quizState.index);
+    }
+  }
+
+  function stepQuestion(delta, container) {
+    const next = quizState.index + delta;
+    if (next < 0 || next >= quizState.filtered.length) return;
+    quizState.index = next;
+    quizState.pendingMulti.clear();
+    saveLastPos();
+    renderQuizView(container);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function attachSwipe(el) {
+    if (!el) return;
+    let sx = 0;
+    let sy = 0;
+    el.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+    }, { passive: true });
+    el.addEventListener("touchend", (e) => {
+      if (!e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+        const stage = document.getElementById("mainStage");
+        if (dx < 0) stepQuestion(1, stage);
+        else stepQuestion(-1, stage);
+      }
+    }, { passive: true });
+  }
+
+  function bindQuizEvents(container) {
+    container.querySelectorAll("[data-qmode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const m = btn.getAttribute("data-qmode");
+        openQuiz(m, { topicId: quizState.topicId, principleId: quizState.principleId, status: quizState.status });
+        ui.navigate(m, { skipReset: true });
+      });
+    });
+
+    container.querySelectorAll("[data-goto]").forEach((btn) => {
+      btn.addEventListener("click", () => ui.navigate(btn.getAttribute("data-goto")));
+    });
+
+    container.querySelectorAll("[data-qstatus]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        quizState.status = btn.getAttribute("data-qstatus");
+        quizState.index = 0;
+        quizState.pendingMulti.clear();
+        renderQuizView(container);
+      });
+    });
+
+    const topicSel = container.querySelector("#quizTopicSelect");
+    if (topicSel) {
+      topicSel.addEventListener("change", () => {
+        quizState.topicId = Number(topicSel.value);
+        quizState.index = 0;
+        quizState.pendingMulti.clear();
+        renderQuizView(container);
+      });
+    }
+
+    container.querySelector("#btnClearPrinciple")?.addEventListener("click", () => {
+      quizState.principleId = 0;
+      quizState.index = 0;
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnToggleDedup")?.addEventListener("click", () => {
+      const cur = store.getState().settings.dedup;
+      store.updateSetting("dedup", !cur);
+      ui.toast(!cur ? "已开启去重精刷（合并纯重复题）" : "已切换为全量原题模式");
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnToggleRecite")?.addEventListener("click", () => {
+      const cur = store.getState().settings.reciteMode;
+      store.updateSetting("reciteMode", !cur);
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnToggleAuto")?.addEventListener("click", () => {
+      const cur = store.getState().settings.autoAdvance;
+      store.updateSetting("autoAdvance", !cur);
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnResetQuizFilters")?.addEventListener("click", () => {
+      quizState.topicId = 0;
+      quizState.principleId = 0;
+      quizState.status = "all";
+      quizState.index = 0;
+      renderQuizView(container);
+    });
+
+    container.querySelectorAll("[data-opt]").forEach((btn) => {
+      btn.addEventListener("click", () => handleSelectOption(btn.getAttribute("data-opt"), container));
+    });
+
+    container.querySelector("#btnSubmitMulti")?.addEventListener("click", () => submitMulti(container));
+
+    container.querySelector("#btnRedoOne")?.addEventListener("click", () => {
+      const q = getCurrentQuestion();
+      if (!q) return;
+      store.clearAnswer(q.id);
+      quizState.pendingMulti.clear();
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnBookmarkQ")?.addEventListener("click", () => {
+      const q = getCurrentQuestion();
+      if (!q) return;
+      const saved = store.toggleBookmark(q.id);
+      ui.toast(saved ? "已加入收藏夹" : "已取消收藏");
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnRemoveWrong")?.addEventListener("click", () => {
+      const q = getCurrentQuestion();
+      if (!q) return;
+      store.removeWrong(q.id);
+      ui.toast("已从错题本移出");
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnPrevQ")?.addEventListener("click", () => stepQuestion(-1, container));
+    container.querySelector("#btnNextQ")?.addEventListener("click", () => stepQuestion(1, container));
+    container.querySelector("#btnOpenSheet")?.addEventListener("click", () => openSheetDrawer(container));
+
+    container.querySelectorAll("[data-jump-topic]").forEach((btn) => {
+      btn.addEventListener("click", () => ui.openTopic(Number(btn.getAttribute("data-jump-topic"))));
+    });
+    container.querySelectorAll("[data-jump-principle]").forEach((btn) => {
+      btn.addEventListener("click", () => ui.openPrinciple(Number(btn.getAttribute("data-jump-principle"))));
+    });
+  }
+
+  function openSheetDrawer(container) {
+    const st = store.getState();
+    const drawer = document.getElementById("sheetDrawer");
+    const backdrop = document.getElementById("sheetBackdrop");
+    const grid = document.getElementById("sheetGrid");
+    document.getElementById("sheetTitle").textContent = `${quizState.mode === "single" ? "单选题" : "多选题"}答题卡`;
+    document.getElementById("sheetSub").textContent = `当前筛选共 ${quizState.filtered.length} 题`;
+
+    grid.innerHTML = quizState.filtered
+      .map((q, idx) => {
+        const rec = st.answers[q.id];
+        let cls = "sheet-cell";
+        if (idx === quizState.index) cls += " current";
+        if (rec) cls += rec.isCorrect ? " correct" : " wrong";
+        return `<button type="button" class="${cls}" data-sheet-idx="${idx}">${q.num}${q.errata ? '<i class="err-flag"></i>' : ""}</button>`;
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-sheet-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        quizState.index = Number(btn.getAttribute("data-sheet-idx"));
+        quizState.pendingMulti.clear();
+        saveLastPos();
+        ui.closeSheet();
+        renderQuizView(container);
+      });
+    });
+
+    backdrop.hidden = false;
+    drawer.hidden = false;
+  }
+
+  function handleKeyDown(e, container) {
+    const q = getCurrentQuestion();
+    if (!q) return;
+    const key = e.key.toLowerCase();
+    const numMap = { "1": "A", "2": "B", "3": "C", "4": "D" };
+    if (["a", "b", "c", "d"].includes(key)) {
+      e.preventDefault();
+      handleSelectOption(key.toUpperCase(), container);
+    } else if (numMap[key]) {
+      e.preventDefault();
+      handleSelectOption(numMap[key], container);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      stepQuestion(-1, container);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      stepQuestion(1, container);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const st = store.getState();
+      if (q.type === "multi" && !st.answers[q.id] && !st.settings.reciteMode && quizState.pendingMulti.size >= 2) {
+        submitMulti(container);
+      } else {
+        stepQuestion(1, container);
+      }
+    } else if (key === "s") {
+      e.preventDefault();
+      const saved = store.toggleBookmark(q.id);
+      ui.toast(saved ? "已加入收藏夹" : "已取消收藏");
+      renderQuizView(container);
+    } else if (key === "m") {
+      e.preventDefault();
+      store.updateSetting("reciteMode", !store.getState().settings.reciteMode);
+      renderQuizView(container);
+    } else if (key === "g") {
+      e.preventDefault();
+      openSheetDrawer(container);
+    }
+  }
+
+  /* ===================== MOCK EXAM ===================== */
+  function stopTimer() {
+    if (mockState.timerId) {
+      clearInterval(mockState.timerId);
+      mockState.timerId = null;
+    }
+  }
+
+  function formatDuration(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  function renderMockView(container) {
+    const st = store.getState();
+
+    if (mockState.phase === "setup") {
+      const cfg = mockState.config;
+      const historyHtml = st.mockHistory.length
+        ? `<div class="sheet" style="margin-top:16px;">
+            <h3 class="section-heading">最近模拟记录</h3>
+            ${st.mockHistory
+              .slice(0, 6)
+              .map(
+                (h) => `
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">${h.totalScore} / ${h.maxScore} 分</div>
+                    <div class="setting-desc">客观题 ${h.objectiveScore} 分 · 材料题自评 ${h.essayScore} 分</div>
+                  </div>
+                  <span class="badge badge-slate">${new Date(h.ts).toLocaleDateString()}</span>
+                </div>`
+              )
+              .join("")}
+          </div>`
+        : "";
+
+      container.innerHTML = `
+        <div class="stage-inner">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">期末全真模拟测验</h1>
+              <p class="page-desc">客观题即时判分并自动收错题；2 道材料分析题交卷后展开「踩点自评对照卡」估分汇总 100 分成绩单。</p>
+            </div>
+          </div>
+
+          <div class="sheet">
+            <h3 class="section-heading">选择组卷方案</h3>
+            <div class="toolbar" style="margin-bottom:18px;">
+              <button type="button" class="btn ${cfg.singleCount === 30 ? "btn-primary" : "btn-outline"} btn-sm" data-preset="full">标准期末卷（30单选+20多选+2材料 = 100分）</button>
+              <button type="button" class="btn ${cfg.singleCount === 15 ? "btn-primary" : "btn-outline"} btn-sm" data-preset="quick">考前速测卷（15单选+10多选+1材料 = 50分）</button>
+              <button type="button" class="btn ${cfg.essayCount === 0 ? "btn-primary" : "btn-outline"} btn-sm" data-preset="obj">纯客观冲刺（30单选+20多选 = 70分）</button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">使用去重精刷题库</div>
+                <div class="setting-desc">避免同一套卷抽到完全重复的原题</div>
+              </div>
+              <input type="checkbox" id="mockDedup" ${cfg.dedup ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--accent);" />
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">材料题优先抽取近期热点押题</div>
+                <div class="setting-desc">优先覆盖新质生产力、AI 监管、二十届三中/四中全会、“十五五”规划建议等</div>
+              </div>
+              <input type="checkbox" id="mockHotspot" ${cfg.preferHotspotEssays ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--accent);" />
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">仅从错题本抽取客观题</div>
+                <div class="setting-desc">当前错题本共 ${Object.keys(st.wrongIds).length} 题（不足时自动补足）</div>
+              </div>
+              <input type="checkbox" id="mockWrongOnly" ${cfg.wrongOnly ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--accent);" />
+            </div>
+
+            <div style="margin-top:22px;">
+              <button type="button" class="btn btn-primary" id="btnStartMock">开始计时模拟</button>
+            </div>
+          </div>
+          ${historyHtml}
+        </div>
+      `;
+
+      container.querySelectorAll("[data-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = btn.getAttribute("data-preset");
+          if (p === "full") Object.assign(mockState.config, { singleCount: 30, multiCount: 20, essayCount: 2 });
+          else if (p === "quick") Object.assign(mockState.config, { singleCount: 15, multiCount: 10, essayCount: 1 });
+          else Object.assign(mockState.config, { singleCount: 30, multiCount: 20, essayCount: 0 });
+          renderMockView(container);
+        });
+      });
+
+      container.querySelector("#btnStartMock").addEventListener("click", () => {
+        mockState.config.dedup = container.querySelector("#mockDedup").checked;
+        mockState.config.preferHotspotEssays = container.querySelector("#mockHotspot").checked;
+        mockState.config.wrongOnly = container.querySelector("#mockWrongOnly").checked;
+        mockState.exam = buildMockExam(
+          { singles: data.singles, multis: data.multis, essays: data.essays },
+          { ...mockState.config, wrongIds: st.wrongIds }
+        );
+        mockState.answers = {};
+        mockState.essayScores = {};
+        mockState.essayChecks = {};
+        mockState.startedAt = Date.now();
+        mockState.durationSec = mockState.config.singleCount === 30 ? 90 * 60 : 45 * 60;
+        mockState.phase = "running";
+        stopTimer();
+        mockState.timerId = setInterval(() => {
+          const el = document.getElementById("mockClock");
+          if (!el) return;
+          const elapsed = (Date.now() - mockState.startedAt) / 1000;
+          el.textContent = formatDuration(mockState.durationSec - elapsed);
+        }, 1000);
+        renderMockView(container);
+        window.scrollTo({ top: 0 });
+      });
+      return;
+    }
+
+    if (mockState.phase === "running") {
+      const exam = mockState.exam;
+      const answeredCount = Object.keys(mockState.answers).filter((k) => mockState.answers[k]).length;
+      const objTotal = exam.singles.length + exam.multis.length;
+      const elapsed = (Date.now() - mockState.startedAt) / 1000;
+
+      const renderPaperQ = (q, idx, label) => {
+        const picked = mockState.answers[q.id] || "";
+        return `
+          <div class="sheet" style="margin-bottom:14px;">
+            <div class="quiz-meta-bar">
+              <span class="badge badge-cobalt">${label} ${idx + 1}</span>
+              <span class="badge badge-slate">原题 #${q.num}</span>
+            </div>
+            <p class="quiz-stem" style="font-size:16px;margin-bottom:14px;">${esc(q.stem)}</p>
+            <div class="option-list">
+              ${["A", "B", "C", "D"]
+                .map((c) => {
+                  const sel = picked.includes(c) ? "selected" : "";
+                  return `<button type="button" class="option-btn ${sel}" data-mock-q="${q.id}" data-mock-type="${q.type}" data-mock-opt="${c}">
+                    <span class="option-key">${c}</span>
+                    <span class="option-text">${esc(q.options[c])}</span>
+                  </button>`;
+                })
+                .join("")}
+            </div>
+          </div>
+        `;
+      };
+
+      const essaysPaper = exam.essays.length
+        ? `<h2 style="margin:24px 0 12px;font-size:18px;">三、材料分析题（每题 15 分，交卷后对照要点自评）</h2>` +
+          exam.essays
+            .map(
+              (e, idx) => `
+              <div class="sheet" style="margin-bottom:14px;">
+                <div class="quiz-meta-bar">
+                  <span class="badge badge-cobalt">材料题 ${idx + 1}</span>
+                  <span class="badge badge-slate">原题 #${e.num} · ${esc(e.title)}</span>
+                  ${e.isRecentHotspot ? `<span class="badge badge-crimson">${esc(e.hotspotTag || "近期热点")}</span>` : ""}
+                </div>
+                ${e.materials
+                  .map(
+                    (m) => `<div class="essay-material-block"><div class="essay-material-label">${esc(m.label)}</div><div class="serif-prose"><p>${esc(m.text)}</p></div></div>`
+                  )
+                  .join("")}
+                ${e.subQuestions
+                  .map((sq) => `<p class="subq-question" style="margin:8px 0;">${esc(sq.label)} ${esc(sq.question)}</p>`)
+                  .join("")}
+              </div>`
+            )
+            .join("")
+        : "";
+
+      container.innerHTML = `
+        <div class="stage-inner">
+          <div class="mock-topbar">
+            <div>
+              <strong>模拟测验进行中</strong>
+              <span class="badge badge-slate" style="margin-left:8px;">客观题已答 ${answeredCount} / ${objTotal}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:12px;">
+              <span class="mock-timer" id="mockClock">${formatDuration(mockState.durationSec - elapsed)}</span>
+              <button type="button" class="btn btn-outline btn-sm" id="btnCancelMock">放弃</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnFinishMock">交卷判分</button>
+            </div>
+          </div>
+
+          <h2 style="margin:12px 0;font-size:18px;">一、单项选择题（共 ${exam.singles.length} 题，每题 1 分）</h2>
+          ${exam.singles.map((q, i) => renderPaperQ(q, i, "单选")).join("")}
+
+          <h2 style="margin:24px 0 12px;font-size:18px;">二、多项选择题（共 ${exam.multis.length} 题，每题 2 分，多选少选不得分）</h2>
+          ${exam.multis.map((q, i) => renderPaperQ(q, i, "多选")).join("")}
+
+          ${essaysPaper}
+
+          <div style="text-align:center;margin:28px 0;">
+            <button type="button" class="btn btn-primary" id="btnFinishMockBottom">交卷并查看成绩单与解析</button>
+          </div>
+        </div>
+      `;
+
+      container.querySelectorAll("[data-mock-q]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const qid = btn.getAttribute("data-mock-q");
+          const tp = btn.getAttribute("data-mock-type");
+          const opt = btn.getAttribute("data-mock-opt");
+          if (tp === "single") {
+            mockState.answers[qid] = opt;
+          } else {
+            const set = new Set((mockState.answers[qid] || "").split("").filter(Boolean));
+            if (set.has(opt)) set.delete(opt);
+            else set.add(opt);
+            mockState.answers[qid] = [...set].sort().join("");
+          }
+          // Update visual selection without losing scroll position
+          const parent = btn.closest(".option-list");
+          const cur = mockState.answers[qid] || "";
+          parent.querySelectorAll("[data-mock-opt]").forEach((b) => {
+            b.classList.toggle("selected", cur.includes(b.getAttribute("data-mock-opt")));
+          });
+          const cnt = Object.keys(mockState.answers).filter((k) => mockState.answers[k]).length;
+          const badge = container.querySelector(".mock-topbar .badge");
+          if (badge) badge.textContent = `客观题已答 ${cnt} / ${objTotal}`;
+        });
+      });
+
+      const doSubmit = () => {
+        stopTimer();
+        const res = scoreMockExam(exam, mockState.answers, mockState.essayScores, st.settings.gradingMode);
+        // Record wrong objective items into mistake book
+        for (const q of [...exam.singles, ...exam.multis]) {
+          const choice = mockState.answers[q.id] || "";
+          if (choice) {
+            store.recordAnswer(q.id, choice, res.details[q.id].isCorrect);
+          } else {
+            store.recordAnswer(q.id, "", false);
+          }
+        }
+        store.addMockRecord({
+          totalScore: res.totalScore,
+          objectiveScore: res.objectiveScore,
+          essayScore: res.essayScore,
+          maxScore: res.maxScore,
+        });
+        mockState.phase = "result";
+        renderMockView(container);
+        window.scrollTo({ top: 0 });
+      };
+
+      container.querySelector("#btnFinishMock").addEventListener("click", doSubmit);
+      container.querySelector("#btnFinishMockBottom").addEventListener("click", doSubmit);
+      container.querySelector("#btnCancelMock").addEventListener("click", () => {
+        stopTimer();
+        mockState.phase = "setup";
+        renderMockView(container);
+      });
+      return;
+    }
+
+    // Result & Essay Self-Grading phase
+    const exam = mockState.exam;
+    const res = scoreMockExam(exam, mockState.answers, mockState.essayScores, st.settings.gradingMode);
+    const wrongItems = [...exam.singles, ...exam.multis].filter((q) => !res.details[q.id].isCorrect);
+
+    const essayGradeHtml = exam.essays.length
+      ? `<div class="sheet">
+          <h3 class="section-heading">材料分析题踩点自评（勾选你想到的得分要点，自动折算分数）</h3>
+          ${exam.essays
+            .map((e, idx) => {
+              const allPts = e.subQuestions.flatMap((sq, sIdx) =>
+                sq.keyPoints.map((kp, kIdx) => ({ key: `${e.id}_${sIdx}_${kIdx}`, label: `${sq.label} ${kp}` }))
+              );
+              const curScore = mockState.essayScores[e.id] ?? 0;
+              return `
+                <div class="subq-card">
+                  <div class="quiz-meta-bar">
+                    <span class="badge badge-cobalt">材料题 ${idx + 1} · 原题 #${e.num}</span>
+                    <strong>${esc(e.title)}</strong>
+                    <span class="badge badge-green" style="margin-left:auto;">自评 ${curScore} / 15 分</span>
+                  </div>
+                  ${allPts
+                    .map(
+                      (pt) => `
+                      <label class="self-grade-item">
+                        <input type="checkbox" data-essay-chk="${e.id}" data-pt-key="${pt.key}" ${
+                        mockState.essayChecks[pt.key] ? "checked" : ""
+                      } />
+                        <span style="font-size:14px;">${esc(pt.label)}</span>
+                      </label>`
+                    )
+                    .join("")}
+                  <div style="display:flex;align-items:center;gap:12px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);">
+                    <label style="font-size:13px;color:var(--ink-secondary);">微调得分：</label>
+                    <input type="range" min="0" max="15" step="1" value="${curScore}" data-essay-slider="${e.id}" style="flex:1;accent-color:var(--accent);" />
+                    <button type="button" class="btn btn-outline btn-sm" data-mark-essay-review="${e.id}">标为需强化</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>`
+      : "";
+
+    const wrongReviewHtml = wrongItems.length
+      ? `<div class="sheet">
+          <h3 class="section-heading">本次客观题错题解析（已自动收进错题本，共 ${wrongItems.length} 题）</h3>
+          ${wrongItems
+            .map((q) => {
+              const picked = mockState.answers[q.id] || "未作答";
+              return `
+                <div class="kb-item-block">
+                  <div class="quiz-meta-bar" style="margin-bottom:8px;">
+                    <span class="badge badge-crimson">${q.type === "single" ? "单选" : "多选"} #${q.num}</span>
+                    <span class="badge badge-slate">你的选择：${esc(picked)}</span>
+                    <span class="badge badge-green">答案：${esc(q.recommendedAnswer)}</span>
+                  </div>
+                  <p style="font-weight:600;margin:0 0 8px;">${esc(q.stem)}</p>
+                  <p style="font-size:14px;color:var(--ink-secondary);margin:0 0 4px;"><strong>依据：</strong>${esc(q.explanation?.basis)}</p>
+                  <p style="font-size:14px;color:var(--ink-secondary);margin:0;"><strong>排错：</strong>${esc(q.explanation?.options)}</p>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>`
+      : `<div class="sheet empty-state"><h3>本次客观题全部答对！</h3><p>稳扎稳打，继续巩固材料分析题与核心原理。</p></div>`;
+
+    container.innerHTML = `
+      <div class="stage-inner">
+        <div class="sheet">
+          <div class="mock-score-hero">
+            <div class="mock-score-num">${res.totalScore} <span style="font-size:20px;color:var(--ink-muted);">/ ${res.maxScore}</span></div>
+            <div class="mock-score-sub">
+              单选 ${res.singleCorrect}/${res.singleTotal}（${res.singleScore}分）·
+              多选 ${res.multiCorrect}/${res.multiTotal}（${res.multiScore}分）·
+              材料题自评 ${res.essayScore}/${res.maxEssay}分
+            </div>
+            <div style="margin-top:18px;display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="btnNewMock">再测一套新卷</button>
+              <button type="button" class="btn btn-outline" id="btnGoWrongBook">去错题本复盘</button>
+            </div>
+          </div>
+        </div>
+        ${essayGradeHtml}
+        ${wrongReviewHtml}
+      </div>
+    `;
+
+    container.querySelectorAll("[data-essay-chk]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const eid = cb.getAttribute("data-essay-chk");
+        const pk = cb.getAttribute("data-pt-key");
+        mockState.essayChecks[pk] = cb.checked;
+        const boxes = [...container.querySelectorAll(`[data-essay-chk="${eid}"]`)];
+        const checked = boxes.filter((x) => x.checked).length;
+        mockState.essayScores[eid] = Math.round((checked / Math.max(1, boxes.length)) * 15);
+        // Update latest history record
+        const updated = scoreMockExam(exam, mockState.answers, mockState.essayScores, st.settings.gradingMode);
+        if (st.mockHistory[0]) {
+          st.mockHistory[0].essayScore = updated.essayScore;
+          st.mockHistory[0].totalScore = updated.totalScore;
+        }
+        renderMockView(container);
+      });
+    });
+
+    container.querySelectorAll("[data-essay-slider]").forEach((sl) => {
+      sl.addEventListener("input", () => {
+        const eid = sl.getAttribute("data-essay-slider");
+        mockState.essayScores[eid] = Number(sl.value);
+        renderMockView(container);
+      });
+    });
+
+    container.querySelectorAll("[data-mark-essay-review]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        store.setEssayStatus(btn.getAttribute("data-mark-essay-review"), "review");
+        ui.toast("已将此材料题标为需强化");
+      });
+    });
+
+    container.querySelector("#btnNewMock").addEventListener("click", () => {
+      mockState.phase = "setup";
+      renderMockView(container);
+    });
+    container.querySelector("#btnGoWrongBook").addEventListener("click", () => ui.navigate("mistakes"));
+  }
+
+  return {
+    openQuiz,
+    renderQuizView,
+    renderMockView,
+    handleKeyDown,
+    stopTimer,
+  };
+}
