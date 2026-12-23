@@ -23,7 +23,13 @@ function toast(msg) {
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+  const isDark = theme === "dark";
+  document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+  const lbl = isDark ? "切换浅色模式" : "切换深色模式";
+  const td = document.getElementById("themeToggleDesktop");
+  const tm = document.getElementById("themeToggleMobile");
+  if (td) { td.setAttribute("aria-label", lbl); td.setAttribute("title", lbl); }
+  if (tm) { tm.setAttribute("aria-label", lbl); tm.setAttribute("title", lbl); }
 }
 
 function closeSheet() {
@@ -46,6 +52,19 @@ function openSearch() {
 function closeSearch() {
   document.getElementById("searchModal").hidden = true;
   document.getElementById("searchBackdrop").hidden = true;
+}
+
+function openDisclaimer() {
+  document.getElementById("disclaimerBackdrop").hidden = false;
+  document.getElementById("disclaimerModal").hidden = false;
+}
+
+function closeDisclaimer(markAck = true) {
+  document.getElementById("disclaimerModal").hidden = true;
+  document.getElementById("disclaimerBackdrop").hidden = true;
+  if (markAck && !store.getState().settings.disclaimerAck) {
+    store.updateSetting("disclaimerAck", true);
+  }
 }
 
 function updateSidebarStats() {
@@ -226,7 +245,8 @@ function renderHome(container) {
       </div>
 
       <footer class="home-footer-sign">
-        依据《马克思主义基本原理（2023年版）》与复习题库整理 · 本地自动保存进度，分享给同学互不干扰 · by szl
+        依据《马克思主义基本原理（2023年版）》与复习题库整理 · 本地自动保存进度，分享给同学互不干扰 · by szl ·
+        <button type="button" class="disclaimer-link" id="openDisclaimerHome">使用说明与免责声明</button>
       </footer>
     </div>
   `;
@@ -250,6 +270,7 @@ function renderHome(container) {
       navigate("single", { skipReset: true });
     });
   });
+  container.querySelector("#openDisclaimerHome")?.addEventListener("click", openDisclaimer);
 }
 
 function renderMistakes(container) {
@@ -418,6 +439,13 @@ function renderTools(container) {
         </div>
         <div class="setting-row">
           <div>
+            <div class="setting-title">单选答对自动跳下一题</div>
+            <div class="setting-desc">答错或遇到含勘误提示的题目时仍会停留，方便阅读解析</div>
+          </div>
+          <input type="checkbox" id="chkToolsAutoAdv" ${st.settings.autoAdvance ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--accent);" />
+        </div>
+        <div class="setting-row">
+          <div>
             <div class="setting-title">护眼深海夜读模式</div>
             <div class="setting-desc">宿舍熄灯后刷题柔和不刺眼</div>
           </div>
@@ -453,6 +481,19 @@ function renderTools(container) {
         </div>
       </section>
 
+      <section class="sheet">
+        <div class="section-heading">
+          <span>使用说明与免责声明</span>
+          <button type="button" class="btn-ghost-sm" id="btnOpenDisclaimerTools">弹窗查看</button>
+        </div>
+        <ol class="disclaimer-list">
+          <li><strong>学习用途：</strong>本站由个人整理制作（by szl），仅作为《马克思主义基本原理》期末复习辅助工具供同学交流使用，非学校或教研室官方发布，不作任何商业用途。</li>
+          <li><strong>内容与答案说明：</strong>客观题题干及原答案依据课程练习题库录入；逐题解析、106 道材料分析题参考答案、知识点精讲及勘误提示均对照《马克思主义基本原理（2023年版）》并结合 AI 辅助核校生成，虽已尽力核对，仍难免存在疏漏或与课堂表述略有出入之处。<strong>复习与作答请一切以统编教材、课堂讲授及正式考试标准为准</strong>；标有“勘误提醒”的题目已同时保留原题库答案与教材核对建议，请结合机考实际自行甄别。</li>
+          <li><strong>隐私与本地数据：</strong>本站为纯静态页面，不注册、不收集或上传任何个人信息。刷题进度、错题本与收藏夹均保存在各自浏览器本地，同学间互不干扰；清理浏览器缓存可能导致进度丢失，可在本页随时导出 JSON 备份。</li>
+          <li><strong>纠错与调整：</strong>如发现题目错漏或解析不妥欢迎联系作者修正；若涉及版权或其他不便公开之处，告知后将第一时间调整或下线。</li>
+        </ol>
+      </section>
+
       <section class="sheet" style="text-align:center;">
         <div style="font-weight:700;font-size:15px;">马克思主义基本原理 · 期末复习与刷题站</div>
         <div style="font-size:13px;color:var(--ink-secondary);margin-top:6px;">
@@ -484,6 +525,11 @@ function renderTools(container) {
   container.querySelector("#selGradingMode").addEventListener("change", (ev) => {
     store.updateSetting("gradingMode", ev.target.value);
     toast("已更新勘误题判分标准");
+  });
+
+  container.querySelector("#chkToolsAutoAdv")?.addEventListener("change", (ev) => {
+    store.updateSetting("autoAdvance", ev.target.checked);
+    toast(ev.target.checked ? "已开启单选答对自动跳题" : "已关闭自动跳题");
   });
 
   container.querySelector("#btnToolsTheme").addEventListener("click", () => {
@@ -526,6 +572,7 @@ function renderTools(container) {
     toast("已清空本地进度");
     renderTools(container);
   });
+  container.querySelector("#btnOpenDisclaimerTools")?.addEventListener("click", openDisclaimer);
 }
 
 function navigate(view, opts = {}) {
@@ -717,29 +764,44 @@ async function boot() {
   document.getElementById("searchBackdrop")?.addEventListener("click", closeSearch);
   document.getElementById("searchInput")?.addEventListener("input", (e) => renderSearchResults(e.target.value));
 
+  // Disclaimer modal bindings
+  document.getElementById("openDisclaimerSidebar")?.addEventListener("click", openDisclaimer);
+  document.getElementById("openDisclaimerMobile")?.addEventListener("click", openDisclaimer);
+  document.getElementById("ackDisclaimerBtn")?.addEventListener("click", () => closeDisclaimer(true));
+  document.getElementById("closeDisclaimerX")?.addEventListener("click", () => closeDisclaimer(true));
+  document.getElementById("disclaimerBackdrop")?.addEventListener("click", () => closeDisclaimer(true));
+
   // Global keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     const modalOpen = !document.getElementById("searchModal").hidden;
     const sheetOpen = !document.getElementById("sheetDrawer").hidden;
+    const discOpen = !document.getElementById("disclaimerModal").hidden;
     if (e.key === "Escape") {
+      if (discOpen) closeDisclaimer(true);
       if (modalOpen) closeSearch();
       if (sheetOpen) closeSheet();
       return;
     }
     const tag = (e.target?.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (e.key === "Enter" && (tag === "button" || tag === "a")) return;
     if (e.key === "/") {
       e.preventDefault();
       openSearch();
       return;
     }
-    if (!modalOpen && !sheetOpen && (currentView === "single" || currentView === "multi")) {
+    if (!modalOpen && !sheetOpen && !discOpen && (currentView === "single" || currentView === "multi")) {
       quizCtrl.handleKeyDown(e, document.getElementById("mainStage"));
     }
   });
 
   updateSidebarStats();
   navigate("home");
+
+  // Auto-open disclaimer once on first visit
+  if (!store.getState().settings.disclaimerAck) {
+    openDisclaimer();
+  }
 }
 
 boot();

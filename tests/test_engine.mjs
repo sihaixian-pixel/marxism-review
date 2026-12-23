@@ -196,3 +196,12 @@ test("store handles corrupted localStorage gracefully and supports JSON export/i
   assert.equal(store2.getState().bookmarks["S1"], true);
   assert.equal(store2.getState().essayStatus["E1"], "mastered");
 });
+
+test("store defaults disclaimerAck to false and persists acknowledgment", () => {
+  const storage = makeMemoryStorage();
+  const s1 = createStore(storage);
+  assert.equal(s1.getState().settings.disclaimerAck, false);
+  s1.updateSetting("disclaimerAck", true);
+  const s2 = createStore(storage);
+  assert.equal(s2.getState().settings.disclaimerAck, true);
+});

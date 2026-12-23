@@ -20,6 +20,7 @@ export function defaultState() {
       autoAdvance: false,       // auto jump to next question after correct single-choice
       gradingMode: "dual",      // "dual" | "official" | "textbook"
       clozeHidden: true,        // cloze recitation hidden by default when enabled
+      disclaimerAck: false,     // auto-show disclaimer modal once on first visit
     },
     lastPos: {
       single: 0,
