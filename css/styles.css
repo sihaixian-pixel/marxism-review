@@ -317,6 +317,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   border-top: 1px solid var(--border);
 }
 
+.sidebar-meta-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .author-badge {
   font-size: 12px;
   color: var(--ink-muted);
@@ -332,6 +339,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 
 .disclaimer-link:hover {
   color: var(--accent-hover);
+}
+
+.github-star-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  padding: 1px 7px;
+  border-radius: 99px;
+  text-decoration: none;
+  transition: filter 140ms var(--ease);
+}
+
+.github-star-link:hover {
+  filter: brightness(0.95);
 }
 
 .icon-btn {

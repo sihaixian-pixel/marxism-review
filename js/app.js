@@ -246,7 +246,8 @@ function renderHome(container) {
 
       <footer class="home-footer-sign">
         依据《马克思主义基本原理（2023年版）》与复习题库整理 · 本地自动保存进度，分享给同学互不干扰 · by szl ·
-        <button type="button" class="disclaimer-link" id="openDisclaimerHome">使用说明与免责声明</button>
+        <button type="button" class="disclaimer-link" id="openDisclaimerHome">使用说明与免责声明</button> ·
+        <a class="disclaimer-link" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer">GitHub 仓库（欢迎点 ★ Star）</a>
       </footer>
     </div>
   `;
@@ -513,6 +514,11 @@ function renderTools(container) {
         <div style="font-weight:700;font-size:15px;">马克思主义基本原理 · 期末复习与刷题站</div>
         <div style="font-size:13px;color:var(--ink-secondary);margin-top:6px;">
           整理制作 <strong>by szl</strong> · 依据《马克思主义基本原理（2023年版）》与全量练习题库精校
+        </div>
+        <div style="margin-top:12px;">
+          <a class="btn btn-outline btn-sm" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
+            ★ 前往 GitHub 点亮 Star 支持
+          </a>
         </div>
       </section>
     </div>

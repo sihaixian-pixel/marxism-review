@@ -327,6 +327,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   border-top: 1px solid var(--border);
 }
 
+.sidebar-meta-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .author-badge {
   font-size: 12px;
   color: var(--ink-muted);
@@ -342,6 +349,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 
 .disclaimer-link:hover {
   color: var(--accent-hover);
+}
+
+.github-star-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  padding: 1px 7px;
+  border-radius: 99px;
+  text-decoration: none;
+  transition: filter 140ms var(--ease);
+}
+
+.github-star-link:hover {
+  filter: brightness(0.95);
 }
 
 .icon-btn {
@@ -2102,9 +2128,10 @@ button.stat-cell:hover {
           </div>
         </div>
         <div class="sidebar-meta-row">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="author-badge">整理制作 by szl</span>
+          <div class="sidebar-meta-links">
+            <span class="author-badge">by szl</span>
             <button type="button" class="disclaimer-link" id="openDisclaimerSidebar">使用说明</button>
+            <a class="github-star-link" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer" title="在 GitHub 上点亮 Star 支持">★ Star</a>
           </div>
           <button type="button" class="icon-btn" id="themeToggleDesktop" title="切换护眼深色模式" aria-label="切换深色模式">
             <svg class="ico-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>
@@ -4669,7 +4696,8 @@ function renderHome(container) {
 
       <footer class="home-footer-sign">
         依据《马克思主义基本原理（2023年版）》与复习题库整理 · 本地自动保存进度，分享给同学互不干扰 · by szl ·
-        <button type="button" class="disclaimer-link" id="openDisclaimerHome">使用说明与免责声明</button>
+        <button type="button" class="disclaimer-link" id="openDisclaimerHome">使用说明与免责声明</button> ·
+        <a class="disclaimer-link" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer">GitHub 仓库（欢迎点 ★ Star）</a>
       </footer>
     </div>
   `;
@@ -4936,6 +4964,11 @@ function renderTools(container) {
         <div style="font-weight:700;font-size:15px;">马克思主义基本原理 · 期末复习与刷题站</div>
         <div style="font-size:13px;color:var(--ink-secondary);margin-top:6px;">
           整理制作 <strong>by szl</strong> · 依据《马克思主义基本原理（2023年版）》与全量练习题库精校
+        </div>
+        <div style="margin-top:12px;">
+          <a class="btn btn-outline btn-sm" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
+            ★ 前往 GitHub 点亮 Star 支持
+          </a>
         </div>
       </section>
     </div>
