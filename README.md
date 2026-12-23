@@ -6,7 +6,7 @@
 
 [![在线刷题](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E5%88%B7%E9%A2%98-%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C-0F4C81?style=for-the-badge)](https://sihaixian-pixel.github.io/marxism-review/)
 [![全量题库](https://img.shields.io/badge/%E5%85%A8%E9%87%8F%E9%A2%98%E5%BA%93-818%20%E9%A2%98-15803D?style=for-the-badge)](#内容全貌)
-[![零依赖静态站](https://img.shields.io/badge/%E7%BA%AF%E9%9D%99%E6%80%81-%E9%9B%B6%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-475569?style=for-the-badge)](#技术架构与本地运行)
+[![零依赖静态站](https://img.shields.io/badge/%E7%BA%AF%E9%9D%99%E6%80%81-%E9%9B%B6%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-475569?style=for-the-badge)](#上手使用说明)
 [![Author](https://img.shields.io/badge/Made%20with%20%E2%9D%A4-by%20szl-B45309?style=for-the-badge)](https://github.com/sihaixian-pixel/marxism-review)
 
 <br />
