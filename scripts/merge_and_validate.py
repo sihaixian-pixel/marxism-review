@@ -129,7 +129,6 @@ def main() -> None:
 
     meta = {
         "title": "马克思主义基本原理 · 期末复习与刷题站",
-        "author": "by szl",
         "edition": "依据《马克思主义基本原理（2023年版）》与复习题库整理",
         "counts": {
             "single": len(singles),

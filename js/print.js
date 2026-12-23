@@ -92,9 +92,9 @@ export function buildPrintDocument({ data, store, sections }) {
   return `
     <div class="print-doc">
       <h1>马克思主义基本原理 · 期末复习精编讲义</h1>
-      <div class="print-subtitle">依据《马克思主义基本原理（2023年版）》与复习题库整理 · by szl</div>
+      <div class="print-subtitle">依据《马克思主义基本原理（2023年版）》与复习题库整理</div>
       ${parts.join("")}
-      <div class="print-footer">整理制作 by szl · 仅供课程学习复习使用</div>
+      <div class="print-footer">仅供课程学习复习使用</div>
     </div>
   `;
 }

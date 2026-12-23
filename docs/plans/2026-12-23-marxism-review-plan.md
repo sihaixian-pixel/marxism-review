@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Execute inline task-by-task with TDD and strict verification before completion.
 
-**Goal:** 构建「马克思主义基本原理 · 期末复习与刷题站（by szl）」，完整收录 818 道原题（361 单选 + 351 多选 + 106 材料分析）与 15 专题/17 核心原理精讲，配备 2023 版教材解析、双标勘误、 консерватив 去重精刷、挖空背诵、100 分模拟测验与打印精编，部署至独立 GitHub Pages 并打包单文件离线版。
+**Goal:** 构建「马克思主义基本原理 · 期末复习与刷题站」，完整收录 818 道原题（361 单选 + 351 多选 + 106 材料分析）与 15 专题/17 核心原理精讲，配备 2023 版教材解析、双标勘误、保守去重精刷、挖空背诵、100 分模拟测验与打印精编，部署至独立 GitHub Pages 并打包单文件离线版。
 
 **Architecture:** Python 脚本从两份原生文本 PDF 无损提取结构化原始数据；通过 `run_workflow` 并行代理按 2023 版教材锚点分批产出全部 818 题解析与 15 专题/17 原理挖空卡片，并经自动化质检脚本全量校验；前端采用零外部 CDN 的原生 HTML/CSS/ES Modules 实现「清明书斋」桌面+移动端自适应体验，构建脚本同步生成单文件离线版 HTML。
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 零外部 CDN 依赖（字体、样式、图标全部内联或系统字体栈）。
-- 页面加 `<meta name="robots" content="noindex, nofollow">`，仓库名 `marxism-review`，站内及 README 保持去标识化中性命名，署名 `by szl`。
+- 页面加 `<meta name="robots" content="noindex, nofollow">`，仓库名 `marxism-review`，站内及 README 保持去标识化中性命名。
 - 不修改现有 `study-hub` 仓库。
 - 全部 818 题零缺漏、零截断、零空解析；勘误题保留 `officialAnswer` + `recommendedAnswer` + `errata`；保守去重仅合并实质完全重复题。
 - 单选 361 题、多选 351 题、材料 106 题、专题 15 个、核心原理 17 条。
@@ -45,7 +45,7 @@
 
 ### Task 4: 「清明书斋」UI/CSS 设计系统与交互页面开发
 - **Files:** `index.html`, `css/styles.css`, `js/app.js`, `js/quiz.js`, `js/essays.js`, `js/knowledge.js`, `js/print.js`
-- **Produces:** 完整响应式刷题、材料分析遮挡自测、专题与原理挖空背诵、全局搜索、深色模式、键盘快捷键、移动端滑动切题、A4 打印精编视图、`by szl` 署名
+- **Produces:** 完整响应式刷题、材料分析遮挡自测、专题与原理挖空背诵、全局搜索、深色模式、键盘快捷键、移动端滑动切题、A4 打印精编视图
 
 ### Task 5: 离线单文件打包 + 桌面/移动端真浏览器实测
 - **Files:** `scripts/build_offline.py`, `dist/马克思主义基本原理期末复习离线版.html`, `tests/test_offline_build.py`

@@ -7,7 +7,7 @@
 [![在线刷题](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E5%88%B7%E9%A2%98-%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C-0F4C81?style=for-the-badge)](https://sihaixian-pixel.github.io/marxism-review/)
 [![全量题库](https://img.shields.io/badge/%E5%85%A8%E9%87%8F%E9%A2%98%E5%BA%93-818%20%E9%A2%98-15803D?style=for-the-badge)](#内容全貌)
 [![零依赖静态站](https://img.shields.io/badge/%E7%BA%AF%E9%9D%99%E6%80%81-%E9%9B%B6%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-475569?style=for-the-badge)](#上手使用说明)
-[![Author](https://img.shields.io/badge/Made%20with%20%E2%9D%A4-by%20szl-B45309?style=for-the-badge)](https://github.com/sihaixian-pixel/marxism-review)
+[![免费开源](https://img.shields.io/badge/2023%E7%89%88%E6%95%99%E6%9D%90-%E6%9C%9F%E6%9C%AB%E5%A4%8D%E4%B9%A0-B45309?style=for-the-badge)](https://github.com/sihaixian-pixel/marxism-review)
 
 <br />
 
@@ -111,7 +111,7 @@
 
 ## 使用说明与免责声明
 
-1. **学习用途**：本项目由个人整理制作（**by szl**），仅作为《马克思主义基本原理》期末复习辅助工具供同学交流使用，非学校或教研室官方发布，严禁用于任何商业用途。
+1. **学习用途**：本项目由个人整理制作，仅作为《马克思主义基本原理》期末复习辅助工具供同学交流使用，非学校或教研室官方发布，严禁用于任何商业用途。
 2. **内容参考**：题目依据课程复习题库整理；逐题解析、106 道材料分析题参考答案、知识点精讲及勘误说明对照《马克思主义基本原理（2023年版）》并结合 AI 辅助核校生成。**复习与作答请一切以官方统编教材、课堂讲授及正式考试标准为准**。
 3. **隐私声明**：本站为纯静态页面，不注册、不上传任何个人数据，刷题记录仅存于用户本地浏览器。
 4. **纠错与联系**：如发现题目录入或解析疏漏，欢迎提交 Issue 或联系作者修正；若涉及版权或不便公开之处，告知后将第一时间处理。
@@ -119,5 +119,5 @@
 ---
 
 <div align="center">
-  整理制作 <strong>by szl</strong> · 祝各位同学期末顺利，高分通过！
+  祝各位同学期末顺利，高分通过！
 </div>

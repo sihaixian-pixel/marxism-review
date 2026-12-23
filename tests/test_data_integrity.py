@@ -16,7 +16,7 @@ def _load(name: str):
 
 def test_meta_counts_and_catalog():
     meta = _load("meta.json")
-    assert meta["author"] == "by szl"
+    assert "szl" not in json.dumps(meta, ensure_ascii=False).lower()
     assert len(meta["topics"]) == 15
     assert [t["id"] for t in meta["topics"]] == list(range(1, 16))
     assert len(meta["principles"]) == 17

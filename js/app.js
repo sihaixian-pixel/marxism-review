@@ -165,7 +165,7 @@ function renderHome(container) {
               收录全量 <strong>361 单选 + 351 多选 + 106 材料分析题</strong> 与 <strong>15 专题 / 17 核心原理</strong>，逐题配备 2023 版教材解析、原题库勘误双标与挖空背诵。
             </p>
           </div>
-          <span class="badge badge-cobalt">整理制作 by szl</span>
+          <span class="badge badge-cobalt">2023版教材精校</span>
         </div>
         <div class="home-actions">
           <button type="button" class="btn btn-primary" data-home-go="single">继续刷单选题</button>
@@ -245,7 +245,7 @@ function renderHome(container) {
       </div>
 
       <footer class="home-footer-sign">
-        依据《马克思主义基本原理（2023年版）》与复习题库整理 · 本地自动保存进度，分享给同学互不干扰 · by szl ·
+        依据《马克思主义基本原理（2023年版）》与复习题库整理 · 本地自动保存进度，分享给同学互不干扰 ·
         <button type="button" class="disclaimer-link" id="openDisclaimerHome">使用说明与免责声明</button> ·
         <a class="disclaimer-link" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer">GitHub 仓库（欢迎点 ★ Star）</a>
       </footer>
@@ -503,7 +503,7 @@ function renderTools(container) {
         </ul>
         <div class="disclaimer-section-title">免责声明与数据说明</div>
         <ol class="disclaimer-list">
-          <li><strong>学习用途：</strong>本站由个人整理制作（by szl），仅作为《马克思主义基本原理》期末复习辅助工具供同学交流使用，非学校或教研室官方发布，不作任何商业用途。</li>
+          <li><strong>学习用途：</strong>本站由个人整理制作，仅作为《马克思主义基本原理》期末复习辅助工具供同学交流使用，非学校或教研室官方发布，不作任何商业用途。</li>
           <li><strong>内容与答案说明：</strong>客观题题干及原答案依据课程练习题库录入；逐题解析、106 道材料分析题参考答案、知识点精讲及勘误提示均对照《马克思主义基本原理（2023年版）》并结合 AI 辅助核校生成，虽已尽力核对，仍难免存在疏漏或与课堂表述略有出入之处。<strong>复习与作答请一切以统编教材、课堂讲授及正式考试标准为准</strong>；标有“勘误提醒”的题目已同时保留原题库答案与教材核对建议，请结合机考实际自行甄别。</li>
           <li><strong>隐私、独立存储与清空：</strong>本站为纯静态页面，不注册、不上传任何个人数据。每个人的进度均保存在各自设备浏览器本地，同学间完全独立、同设备再次打开自动续接；清理缓存会重置本地进度，可在本页随时导出 JSON 备份或清空重刷。</li>
           <li><strong>纠错与调整：</strong>如发现题目错漏或解析不妥欢迎联系作者修正；若涉及版权或其他不便公开之处，告知后将第一时间调整或下线。</li>
@@ -513,7 +513,7 @@ function renderTools(container) {
       <section class="sheet" style="text-align:center;">
         <div style="font-weight:700;font-size:15px;">马克思主义基本原理 · 期末复习与刷题站</div>
         <div style="font-size:13px;color:var(--ink-secondary);margin-top:6px;">
-          整理制作 <strong>by szl</strong> · 依据《马克思主义基本原理（2023年版）》与全量练习题库精校
+          依据《马克思主义基本原理（2023年版）》与全量练习题库精校整理
         </div>
         <div style="margin-top:12px;">
           <a class="btn btn-outline btn-sm" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">

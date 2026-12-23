@@ -12,7 +12,7 @@ def test_offline_bundle_exists_and_self_contained():
     assert OFFLINE.exists(), "Offline bundle not built yet"
     html = OFFLINE.read_text(encoding="utf-8")
     assert "window.__OFFLINE_DATA__" in html
-    assert "by szl" in html
+    assert "szl" not in html.lower()
     assert '<meta name="robots" content="noindex, nofollow"' in html
     assert '<link rel="stylesheet" href=' not in html
     assert '<script type="module"' not in html
