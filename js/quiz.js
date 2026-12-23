@@ -28,9 +28,10 @@ export function createQuizController({ data, store, ui }) {
     index: 0,
     pendingMulti: new Set(),
     filtered: [],
+    showHelp: false,
   };
 
-  // Mock exam state
+  // Mock exam state (default matches real exam: 9×2 + 8×4 + 2×25 = 100 pts, 50 min)
   const mockState = {
     phase: "setup", // "setup" | "running" | "result"
     exam: null,
@@ -38,9 +39,19 @@ export function createQuizController({ data, store, ui }) {
     essayScores: {},
     essayChecks: {},
     startedAt: 0,
-    durationSec: 90 * 60,
+    durationSec: 50 * 60,
     timerId: null,
-    config: { singleCount: 30, multiCount: 20, essayCount: 2, dedup: true, preferHotspotEssays: true, wrongOnly: false },
+    config: {
+      preset: "real",
+      singleCount: 9,
+      multiCount: 8,
+      essayCount: 2,
+      durationMinutes: 50,
+      weights: { single: 2, multi: 4, essay: 25 },
+      dedup: true,
+      preferHotspotEssays: true,
+      wrongOnly: false,
+    },
   };
 
   function refreshFiltered(preserveId = null) {
@@ -127,8 +138,24 @@ export function createQuizController({ data, store, ui }) {
           <button type="button" class="toggle-chip ${reciteMode ? "on" : ""}" id="btnToggleRecite" title="背题模式直接亮出答案与解析">
             <span class="toggle-dot"></span>背题模式 ${reciteMode ? "开" : "关"}
           </button>
+          <button type="button" class="toggle-chip ${quizState.showHelp ? "on" : ""}" id="btnToggleQuizHelp" title="查看各开关功能说明及清空记录入口">
+            ? 功能说明
+          </button>
         </div>
       </div>
+      ${
+        quizState.showHelp
+          ? `<div class="help-callout">
+              <div><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；想按原题号逐题对照时关闭即可。</div>
+              <div><strong>背题模式：</strong>开启后直接高亮正确答案并展开全部教材解析，不用逐题点选，适合考前快速浏览背诵。</div>
+              <div><strong>勘误题：</strong>原题库答案与 2023 版教材有分歧的题目会同时显示原答案（防机考踩坑）和教材核对建议。</div>
+              <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border-strong);">
+                <span>想重新二刷${isSingle ? "单选题" : "多选题"}？（会清空当前题型作答与错题，保留收藏夹）</span>
+                <button type="button" class="btn btn-danger-outline btn-sm" id="btnClearCurrentType">清空${isSingle ? "单选" : "多选"}记录重刷</button>
+              </div>
+            </div>`
+          : ""
+      }
       <div class="toolbar">
         <select class="select-ctrl" id="quizTopicSelect" aria-label="按专题筛选">
           <option value="0">全部 15 个专题</option>
@@ -469,6 +496,21 @@ export function createQuizController({ data, store, ui }) {
       renderQuizView(container);
     });
 
+    container.querySelector("#btnToggleQuizHelp")?.addEventListener("click", () => {
+      quizState.showHelp = !quizState.showHelp;
+      renderQuizView(container);
+    });
+
+    container.querySelector("#btnClearCurrentType")?.addEventListener("click", () => {
+      const label = quizState.mode === "single" ? "单选题" : "多选题";
+      if (!window.confirm(`确定清空全部${label}的作答记录与错题，从第 1 题重新刷吗？（收藏夹和大题标记会保留）`)) return;
+      store.clearAnswersByType(quizState.mode);
+      quizState.index = 0;
+      quizState.pendingMulti.clear();
+      ui.toast(`已清空${label}记录，可以重新开刷`);
+      renderQuizView(container);
+    });
+
     container.querySelector("#btnToggleAuto")?.addEventListener("click", () => {
       const cur = store.getState().settings.autoAdvance;
       store.updateSetting("autoAdvance", !cur);
@@ -641,16 +683,16 @@ export function createQuizController({ data, store, ui }) {
           <div class="page-head">
             <div>
               <h1 class="page-title">期末全真模拟测验</h1>
-              <p class="page-desc">客观题即时判分并自动收错题；2 道材料分析题交卷后展开「踩点自评对照卡」估分汇总 100 分成绩单。</p>
+              <p class="page-desc">默认按真实期末试卷配比组卷（单选 2 分×9 + 多选 4 分×8 + 材料分析 25 分×2 = 100 分，限时 50 分钟）；交卷自动判客观题并展开材料题踩点自评。</p>
             </div>
           </div>
 
           <div class="sheet">
             <h3 class="section-heading">选择组卷方案</h3>
             <div class="toolbar" style="margin-bottom:18px;">
-              <button type="button" class="btn ${cfg.singleCount === 30 ? "btn-primary" : "btn-outline"} btn-sm" data-preset="full">标准期末卷（30单选+20多选+2材料 = 100分）</button>
-              <button type="button" class="btn ${cfg.singleCount === 15 ? "btn-primary" : "btn-outline"} btn-sm" data-preset="quick">考前速测卷（15单选+10多选+1材料 = 50分）</button>
-              <button type="button" class="btn ${cfg.essayCount === 0 ? "btn-primary" : "btn-outline"} btn-sm" data-preset="obj">纯客观冲刺（30单选+20多选 = 70分）</button>
+              <button type="button" class="btn ${cfg.preset === "real" ? "btn-primary" : "btn-outline"} btn-sm" data-preset="real">真实期末卷（9单选×2 + 8多选×4 + 2材料×25 = 100分 · 50分钟）</button>
+              <button type="button" class="btn ${cfg.preset === "intense" ? "btn-primary" : "btn-outline"} btn-sm" data-preset="intense">高强加练卷（18单选×2 + 16多选×4 + 2材料×25 = 150分 · 75分钟）</button>
+              <button type="button" class="btn ${cfg.preset === "obj" ? "btn-primary" : "btn-outline"} btn-sm" data-preset="obj">纯客观速测（20单选×2 + 15多选×4 = 100分 · 30分钟）</button>
             </div>
 
             <div class="setting-row">
@@ -686,9 +728,13 @@ export function createQuizController({ data, store, ui }) {
       container.querySelectorAll("[data-preset]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const p = btn.getAttribute("data-preset");
-          if (p === "full") Object.assign(mockState.config, { singleCount: 30, multiCount: 20, essayCount: 2 });
-          else if (p === "quick") Object.assign(mockState.config, { singleCount: 15, multiCount: 10, essayCount: 1 });
-          else Object.assign(mockState.config, { singleCount: 30, multiCount: 20, essayCount: 0 });
+          if (p === "real") {
+            Object.assign(mockState.config, { preset: "real", singleCount: 9, multiCount: 8, essayCount: 2, durationMinutes: 50, weights: { single: 2, multi: 4, essay: 25 } });
+          } else if (p === "intense") {
+            Object.assign(mockState.config, { preset: "intense", singleCount: 18, multiCount: 16, essayCount: 2, durationMinutes: 75, weights: { single: 2, multi: 4, essay: 25 } });
+          } else {
+            Object.assign(mockState.config, { preset: "obj", singleCount: 20, multiCount: 15, essayCount: 0, durationMinutes: 30, weights: { single: 2, multi: 4, essay: 25 } });
+          }
           renderMockView(container);
         });
       });
@@ -705,7 +751,7 @@ export function createQuizController({ data, store, ui }) {
         mockState.essayScores = {};
         mockState.essayChecks = {};
         mockState.startedAt = Date.now();
-        mockState.durationSec = mockState.config.singleCount === 30 ? 90 * 60 : 45 * 60;
+        mockState.durationSec = mockState.exam.durationSec;
         mockState.phase = "running";
         stopTimer();
         mockState.timerId = setInterval(() => {
@@ -750,8 +796,12 @@ export function createQuizController({ data, store, ui }) {
         `;
       };
 
+      const wSingle = exam.weights?.single ?? 2;
+      const wMulti = exam.weights?.multi ?? 4;
+      const wEssay = exam.weights?.essay ?? 25;
+
       const essaysPaper = exam.essays.length
-        ? `<h2 style="margin:24px 0 12px;font-size:18px;">三、材料分析题（每题 15 分，交卷后对照要点自评）</h2>` +
+        ? `<h2 style="margin:24px 0 12px;font-size:18px;">三、材料分析题（共 ${exam.essays.length} 题，每题 ${wEssay} 分，交卷后对照要点自评）</h2>` +
           exam.essays
             .map(
               (e, idx) => `
@@ -788,10 +838,10 @@ export function createQuizController({ data, store, ui }) {
             </div>
           </div>
 
-          <h2 style="margin:12px 0;font-size:18px;">一、单项选择题（共 ${exam.singles.length} 题，每题 1 分）</h2>
+          <h2 style="margin:12px 0;font-size:18px;">一、单项选择题（共 ${exam.singles.length} 题，每题 ${wSingle} 分，共 ${exam.singles.length * wSingle} 分）</h2>
           ${exam.singles.map((q, i) => renderPaperQ(q, i, "单选")).join("")}
 
-          <h2 style="margin:24px 0 12px;font-size:18px;">二、多项选择题（共 ${exam.multis.length} 题，每题 2 分，多选少选不得分）</h2>
+          <h2 style="margin:24px 0 12px;font-size:18px;">二、多项选择题（共 ${exam.multis.length} 题，每题 ${wMulti} 分，共 ${exam.multis.length * wMulti} 分，多选少选不得分）</h2>
           ${exam.multis.map((q, i) => renderPaperQ(q, i, "多选")).join("")}
 
           ${essaysPaper}
@@ -865,9 +915,10 @@ export function createQuizController({ data, store, ui }) {
     const res = scoreMockExam(exam, mockState.answers, mockState.essayScores, st.settings.gradingMode);
     const wrongItems = [...exam.singles, ...exam.multis].filter((q) => !res.details[q.id].isCorrect);
 
+    const wEssay = exam.weights?.essay ?? 25;
     const essayGradeHtml = exam.essays.length
       ? `<div class="sheet">
-          <h3 class="section-heading">材料分析题踩点自评（勾选你想到的得分要点，自动折算分数）</h3>
+          <h3 class="section-heading">材料分析题踩点自评（勾选你想到的得分要点，自动折算每题 ${wEssay} 分）</h3>
           ${exam.essays
             .map((e, idx) => {
               const allPts = e.subQuestions.flatMap((sq, sIdx) =>
@@ -879,7 +930,7 @@ export function createQuizController({ data, store, ui }) {
                   <div class="quiz-meta-bar">
                     <span class="badge badge-cobalt">材料题 ${idx + 1} · 原题 #${e.num}</span>
                     <strong>${esc(e.title)}</strong>
-                    <span class="badge badge-green" style="margin-left:auto;">自评 ${curScore} / 15 分</span>
+                    <span class="badge badge-green" style="margin-left:auto;">自评 ${curScore} / ${wEssay} 分</span>
                   </div>
                   ${allPts
                     .map(
@@ -894,7 +945,7 @@ export function createQuizController({ data, store, ui }) {
                     .join("")}
                   <div style="display:flex;align-items:center;gap:12px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);">
                     <label style="font-size:13px;color:var(--ink-secondary);">微调得分：</label>
-                    <input type="range" min="0" max="15" step="1" value="${curScore}" data-essay-slider="${e.id}" style="flex:1;accent-color:var(--accent);" />
+                    <input type="range" min="0" max="${wEssay}" step="1" value="${curScore}" data-essay-slider="${e.id}" style="flex:1;accent-color:var(--accent);" />
                     <button type="button" class="btn btn-outline btn-sm" data-mark-essay-review="${e.id}">标为需强化</button>
                   </div>
                 </div>
@@ -955,7 +1006,7 @@ export function createQuizController({ data, store, ui }) {
         mockState.essayChecks[pk] = cb.checked;
         const boxes = [...container.querySelectorAll(`[data-essay-chk="${eid}"]`)];
         const checked = boxes.filter((x) => x.checked).length;
-        mockState.essayScores[eid] = Math.round((checked / Math.max(1, boxes.length)) * 15);
+        mockState.essayScores[eid] = Math.round((checked / Math.max(1, boxes.length)) * wEssay);
         // Update latest history record
         const updated = scoreMockExam(exam, mockState.answers, mockState.essayScores, st.settings.gradingMode);
         if (st.mockHistory[0]) {

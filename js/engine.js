@@ -97,9 +97,11 @@ function shuffleCopy(list) {
 export function buildMockExam(
   { singles, multis, essays },
   {
-    singleCount = 30,
-    multiCount = 20,
+    singleCount = 9,
+    multiCount = 8,
     essayCount = 2,
+    durationMinutes = 50,
+    weights = { single: 2, multi: 4, essay: 25 },
     dedup = true,
     preferHotspotEssays = true,
     wrongOnly = false,
@@ -135,14 +137,19 @@ export function buildMockExam(
     singles: pickedSingles,
     multis: pickedMultis,
     essays: pickedEssays,
-    weights: { single: 1, multi: 2, essay: 15 },
+    durationSec: durationMinutes * 60,
+    weights: {
+      single: weights.single ?? 2,
+      multi: weights.multi ?? 4,
+      essay: weights.essay ?? 25,
+    },
   };
 }
 
 export function scoreMockExam(exam, userAnswers = {}, essaySelfScores = {}, gradingMode = "dual") {
-  const wSingle = exam.weights?.single ?? 1;
-  const wMulti = exam.weights?.multi ?? 2;
-  const wEssay = exam.weights?.essay ?? 15;
+  const wSingle = exam.weights?.single ?? 2;
+  const wMulti = exam.weights?.multi ?? 4;
+  const wEssay = exam.weights?.essay ?? 25;
 
   let singleCorrect = 0;
   let multiCorrect = 0;

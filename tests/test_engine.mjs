@@ -96,7 +96,7 @@ test("filterQuestions respects dedup, topic, principle, errata, wrong, unanswere
   assert.deepEqual(filterQuestions(qs, { dedup: false, status: "unanswered" }, progress).map((q) => q.id), ["S2", "S3"]);
 });
 
-test("buildMockExam and scoreMockExam compute exact 100-point split (30+40+30)", () => {
+test("buildMockExam and scoreMockExam compute exact real-exam 100-point split (9x2 + 8x4 + 2x25, 50min)", () => {
   const singles = Array.from({ length: 40 }, (_, i) => ({
     id: `S${i + 1}`,
     num: i + 1,
@@ -125,25 +125,27 @@ test("buildMockExam and scoreMockExam compute exact 100-point split (30+40+30)",
     ],
   }));
 
-  const exam = buildMockExam({ singles, multis, essays }, { singleCount: 30, multiCount: 20, essayCount: 2, preferHotspotEssays: true });
-  assert.equal(exam.singles.length, 30);
-  assert.equal(exam.multis.length, 20);
+  const exam = buildMockExam({ singles, multis, essays });
+  assert.equal(exam.singles.length, 9);
+  assert.equal(exam.multis.length, 8);
   assert.equal(exam.essays.length, 2);
+  assert.equal(exam.durationSec, 50 * 60);
+  assert.deepEqual(exam.weights, { single: 2, multi: 4, essay: 25 });
 
-  // Answer 20 singles right (20 pts), 10 multis right (20 pts), essay self-eval 15 + 10 = 25 pts -> total 65 / 100
+  // Answer 6 singles right (12 pts), 5 multis right (20 pts), essay self-eval 20 + 18 = 38 pts -> total 70 / 100
   const userAnswers = {};
-  exam.singles.forEach((q, idx) => { userAnswers[q.id] = idx < 20 ? "A" : "B"; });
-  exam.multis.forEach((q, idx) => { userAnswers[q.id] = idx < 10 ? "AB" : "A"; });
-  const essayScores = { [exam.essays[0].id]: 15, [exam.essays[1].id]: 10 };
+  exam.singles.forEach((q, idx) => { userAnswers[q.id] = idx < 6 ? "A" : "B"; });
+  exam.multis.forEach((q, idx) => { userAnswers[q.id] = idx < 5 ? "AB" : "A"; });
+  const essayScores = { [exam.essays[0].id]: 20, [exam.essays[1].id]: 18 };
 
   const result = scoreMockExam(exam, userAnswers, essayScores, "dual");
-  assert.equal(result.singleScore, 20);
+  assert.equal(result.singleScore, 12);
   assert.equal(result.multiScore, 20);
-  assert.equal(result.objectiveScore, 40);
-  assert.equal(result.essayScore, 25);
-  assert.equal(result.totalScore, 65);
+  assert.equal(result.objectiveScore, 32);
+  assert.equal(result.essayScore, 38);
+  assert.equal(result.totalScore, 70);
   assert.equal(result.maxScore, 100);
-  assert.equal(result.wrongObjectiveIds.length, 20);
+  assert.equal(result.wrongObjectiveIds.length, 6);
 });
 
 test("renderClozeSegments splits {{keyword}} tokens cleanly without losing text", () => {
@@ -204,4 +206,20 @@ test("store defaults disclaimerAck to false and persists acknowledgment", () => 
   s1.updateSetting("disclaimerAck", true);
   const s2 = createStore(storage);
   assert.equal(s2.getState().settings.disclaimerAck, true);
+});
+
+test("store.clearAnswersByType resets selected type while keeping bookmarks and other types", () => {
+  const storage = makeMemoryStorage();
+  const st = createStore(storage);
+  st.recordAnswer("S1", "A", false);
+  st.recordAnswer("M1", "AB", false);
+  st.toggleBookmark("S1");
+  st.setEssayStatus("E1", "mastered");
+
+  st.clearAnswersByType("single");
+  assert.equal(st.getState().answers["S1"], undefined);
+  assert.equal(st.getState().wrongIds["S1"], undefined);
+  assert.equal(st.getState().answers["M1"].choice, "AB");
+  assert.equal(st.getState().bookmarks["S1"], true);
+  assert.equal(st.getState().essayStatus["E1"], "mastered");
 });

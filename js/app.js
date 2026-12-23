@@ -214,8 +214,8 @@ function renderHome(container) {
           <div class="quick-feature-list">
             <button type="button" class="quick-link-card" data-home-go="mock">
               <div>
-                <div class="quick-link-title">期末全真模拟测验（100 分）</div>
-                <div class="quick-link-desc">30 单选 + 20 多选 + 2 道材料题踩点自评</div>
+                <div class="quick-link-title">期末全真模拟测验（100 分 · 50 分钟）</div>
+                <div class="quick-link-desc">单选 2分×9 + 多选 4分×8 + 材料分析 25分×2（踩点自评）</div>
               </div>
               <span class="badge badge-cobalt">组卷</span>
             </button>
@@ -474,22 +474,37 @@ function renderTools(container) {
         </div>
         <div class="setting-row">
           <div>
-            <div class="setting-title">清空当前浏览器刷题记录</div>
-            <div class="setting-desc">仅清除本地记录，不影响其他同学</div>
+            <div class="setting-title">仅清空客观题作答记录（方便二刷）</div>
+            <div class="setting-desc">清空全部单选/多选作答进度与错题本，但保留你的收藏夹、大题熟背状态与模拟成绩</div>
           </div>
-          <button type="button" class="btn btn-danger-outline btn-sm" id="btnResetAll">清空记录</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnResetObjOnly">清空客观题</button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">一键清空全部本地记录</div>
+            <div class="setting-desc">重置当前浏览器的全部作答、错题本、收藏夹、大题标记与模拟记录（不影响其他同学）</div>
+          </div>
+          <button type="button" class="btn btn-danger-outline btn-sm" id="btnResetAll">全部清空</button>
         </div>
       </section>
 
       <section class="sheet">
         <div class="section-heading">
-          <span>使用说明与免责声明</span>
+          <span>功能说明与免责声明</span>
           <button type="button" class="btn-ghost-sm" id="btnOpenDisclaimerTools">弹窗查看</button>
         </div>
+        <div class="disclaimer-section-title">核心功能小指南</div>
+        <ul class="disclaimer-guide-list">
+          <li><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；需要按原题号核对时关闭即可。</li>
+          <li><strong>背题模式：</strong>开启后直接高亮正确答案并展开教材解析，不用逐题点选，适合考前速览。</li>
+          <li><strong>勘误题（双标提醒）：</strong>对原题库与 2023 版教材答案有分歧的题目同时标出原答案（防机考踩坑）与教材核对建议。</li>
+          <li><strong>挖空背诵与模拟考：</strong>17 条原理与 15 专题支持一键遮挡关键词自测；模拟测验默认按单选 2 分×9 + 多选 4 分×8 + 材料题 25 分×2 = 100 分（限时 50 分钟）组卷。</li>
+        </ul>
+        <div class="disclaimer-section-title">免责声明与数据说明</div>
         <ol class="disclaimer-list">
           <li><strong>学习用途：</strong>本站由个人整理制作（by szl），仅作为《马克思主义基本原理》期末复习辅助工具供同学交流使用，非学校或教研室官方发布，不作任何商业用途。</li>
           <li><strong>内容与答案说明：</strong>客观题题干及原答案依据课程练习题库录入；逐题解析、106 道材料分析题参考答案、知识点精讲及勘误提示均对照《马克思主义基本原理（2023年版）》并结合 AI 辅助核校生成，虽已尽力核对，仍难免存在疏漏或与课堂表述略有出入之处。<strong>复习与作答请一切以统编教材、课堂讲授及正式考试标准为准</strong>；标有“勘误提醒”的题目已同时保留原题库答案与教材核对建议，请结合机考实际自行甄别。</li>
-          <li><strong>隐私与本地数据：</strong>本站为纯静态页面，不注册、不收集或上传任何个人信息。刷题进度、错题本与收藏夹均保存在各自浏览器本地，同学间互不干扰；清理浏览器缓存可能导致进度丢失，可在本页随时导出 JSON 备份。</li>
+          <li><strong>隐私、独立存储与清空：</strong>本站为纯静态页面，不注册、不上传任何个人数据。每个人的进度均保存在各自设备浏览器本地，同学间完全独立、同设备再次打开自动续接；清理缓存会重置本地进度，可在本页随时导出 JSON 备份或清空重刷。</li>
           <li><strong>纠错与调整：</strong>如发现题目错漏或解析不妥欢迎联系作者修正；若涉及版权或其他不便公开之处，告知后将第一时间调整或下线。</li>
         </ol>
       </section>
@@ -563,6 +578,14 @@ function renderTools(container) {
     } else {
       toast("文件格式无效，导入失败");
     }
+  });
+
+  container.querySelector("#btnResetObjOnly")?.addEventListener("click", () => {
+    if (!window.confirm("确定清空全部单选题和多选题的作答记录与错题本吗？（收藏夹和大题熟背标记将保留）")) return;
+    store.clearAnswersByType("all");
+    updateSidebarStats();
+    toast("已清空客观题作答记录，可以重新刷题");
+    renderTools(container);
   });
 
   container.querySelector("#btnResetAll").addEventListener("click", () => {

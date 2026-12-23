@@ -109,6 +109,18 @@ export function createStore(storageImpl = null) {
       delete state.answers[qid];
       persist();
     },
+    clearAnswersByType(type = "all") {
+      const prefix = type === "single" ? "S" : type === "multi" ? "M" : "";
+      Object.keys(state.answers).forEach((qid) => {
+        if (!prefix || qid.startsWith(prefix)) delete state.answers[qid];
+      });
+      Object.keys(state.wrongIds).forEach((qid) => {
+        if (!prefix || qid.startsWith(prefix)) delete state.wrongIds[qid];
+      });
+      if (type === "single" || type === "all") state.lastPos.single = 0;
+      if (type === "multi" || type === "all") state.lastPos.multi = 0;
+      persist();
+    },
     toggleBookmark(id) {
       if (state.bookmarks[id]) {
         delete state.bookmarks[id];
