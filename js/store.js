@@ -19,6 +19,7 @@ export function defaultState() {
       reciteMode: false,        // show answers & explanations immediately
       autoAdvance: true,        // auto jump to next question after correct single/multi answer
       gradingMode: "dual",      // "dual" | "official" | "textbook"
+      termScope: "all",         // "all" | "fall" | "fall_new"
       clozeHidden: true,        // cloze recitation hidden by default when enabled
       disclaimerAck: false,     // auto-show disclaimer modal once on first visit
     },

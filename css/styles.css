@@ -789,6 +789,40 @@ button.stat-cell:hover {
   max-width: 240px;
 }
 
+.select-scope {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Inline Revision Tags (after question stems & essay titles) */
+.rev-tag {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: 2px;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.rev-tag-added {
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid var(--green-border);
+}
+
+.rev-tag-removed {
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+  border: 1px dashed var(--border-strong);
+}
+
 .toggle-chip {
   display: inline-flex;
   align-items: center;

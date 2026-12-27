@@ -1,17 +1,32 @@
 {
   "title": "马克思主义基本原理 · 期末复习与刷题站",
-  "edition": "依据《马克思主义基本原理（2023年版）》与复习题库整理",
+  "edition": "依据《马克思主义基本原理（2023年版）》与 2026 秋季修订题库整理",
   "counts": {
-    "single": 361,
-    "singleUnique": 353,
-    "multi": 351,
-    "multiUnique": 345,
-    "essays": 106,
-    "essaysHotspot": 31,
+    "single": 379,
+    "singleUnique": 371,
+    "multi": 367,
+    "multiUnique": 361,
+    "essays": 110,
+    "essaysHotspot": 35,
     "topics": 15,
     "principles": 17,
-    "errataSingle": 4,
-    "errataMulti": 1
+    "errataSingle": 5,
+    "errataMulti": 1,
+    "fallAddedSingle": 18,
+    "fallAddedMulti": 16,
+    "fallAddedEssays": 4,
+    "fallRemovedSingle": 0,
+    "fallRemovedMulti": 0,
+    "fallRemovedEssays": 0,
+    "fallInBankSingle": 379,
+    "fallInBankMulti": 367,
+    "fallInBankEssays": 110
+  },
+  "revisionSummary": {
+    "baseEdition": "2026年春季学期修订",
+    "currentEdition": "2026年秋季学期修订",
+    "addedTotal": 38,
+    "removedTotal": 0
   },
   "topics": [
     {

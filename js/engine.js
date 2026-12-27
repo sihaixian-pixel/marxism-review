@@ -88,13 +88,26 @@ export function decideAutoAdvance(question, gradeResult, settings = {}, hasNext 
   return { shouldAdvance: true, showExplanation: false, reason: "correct" };
 }
 
+export function matchesTermScope(item, termScope = "all") {
+  if (termScope === "fall") {
+    return item?.inFall2026 !== false;
+  }
+  if (termScope === "fall_new") {
+    return item?.revision === "added";
+  }
+  return true;
+}
+
 export function filterQuestions(questions, filters = {}, progress = {}) {
   const answers = progress.answers || {};
   const wrongIds = progress.wrongIds || {};
   const bookmarks = progress.bookmarks || {};
+  const termScope = filters.termScope || "all";
 
   return questions.filter((q) => {
-    if (filters.dedup && q.isPrimary === false) return false;
+    if (!matchesTermScope(q, termScope)) return false;
+    // In "仅练26秋新增" scope, keep every newly added question visible even if dedup is enabled
+    if (filters.dedup && termScope !== "fall_new" && q.isPrimary === false) return false;
     if (filters.topicId && Number(q.topicId) !== Number(filters.topicId)) return false;
     if (filters.principleId && !(q.principleIds || []).includes(Number(filters.principleId))) return false;
 
@@ -129,10 +142,16 @@ export function buildMockExam(
     preferHotspotEssays = true,
     wrongOnly = false,
     wrongIds = {},
+    termScope = "all",
   } = {}
 ) {
-  let sPool = dedup ? singles.filter((q) => q.isPrimary !== false) : singles.slice();
-  let mPool = dedup ? multis.filter((q) => q.isPrimary !== false) : multis.slice();
+  let sPool = singles.filter((q) => matchesTermScope(q, termScope));
+  let mPool = multis.filter((q) => matchesTermScope(q, termScope));
+  let ePool = essays.filter((e) => matchesTermScope(e, termScope));
+  if (dedup && termScope !== "fall_new") {
+    sPool = sPool.filter((q) => q.isPrimary !== false);
+    mPool = mPool.filter((q) => q.isPrimary !== false);
+  }
 
   if (wrongOnly) {
     const sw = sPool.filter((q) => wrongIds[q.id]);
@@ -145,13 +164,13 @@ export function buildMockExam(
   const pickedMultis = shuffleCopy(mPool).slice(0, Math.min(multiCount, mPool.length));
 
   let pickedEssays = [];
-  if (essayCount > 0 && essays.length > 0) {
+  if (essayCount > 0 && ePool.length > 0) {
     if (preferHotspotEssays) {
-      const hot = shuffleCopy(essays.filter((e) => e.isRecentHotspot));
-      const rest = shuffleCopy(essays.filter((e) => !e.isRecentHotspot));
-      pickedEssays = [...hot, ...rest].slice(0, Math.min(essayCount, essays.length));
+      const hot = shuffleCopy(ePool.filter((e) => e.isRecentHotspot));
+      const rest = shuffleCopy(ePool.filter((e) => !e.isRecentHotspot));
+      pickedEssays = [...hot, ...rest].slice(0, Math.min(essayCount, ePool.length));
     } else {
-      pickedEssays = shuffleCopy(essays).slice(0, Math.min(essayCount, essays.length));
+      pickedEssays = shuffleCopy(ePool).slice(0, Math.min(essayCount, ePool.length));
     }
   }
 

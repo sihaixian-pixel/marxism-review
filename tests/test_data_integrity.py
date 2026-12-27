@@ -1,4 +1,4 @@
-"""Strict end-to-end data integrity gate for all 818 questions, 15 topics, and 17 principles."""
+"""Strict end-to-end data integrity gate for all 856 questions (Fall 2026 revised), 15 topics, and 17 principles."""
 
 import json
 import re
@@ -22,22 +22,35 @@ def test_meta_counts_and_catalog():
     assert len(meta["principles"]) == 17
     assert [p["id"] for p in meta["principles"]] == list(range(1, 18))
     c = meta["counts"]
-    assert c["single"] == 361
-    assert c["multi"] == 351
-    assert c["essays"] == 106
+    assert c["single"] == 379
+    assert c["multi"] == 367
+    assert c["essays"] == 110
     assert c["topics"] == 15
     assert c["principles"] == 17
-    assert 300 <= c["singleUnique"] <= 361
-    assert 300 <= c["multiUnique"] <= 351
+    assert c["fallAddedSingle"] == 18
+    assert c["fallAddedMulti"] == 16
+    assert c["fallAddedEssays"] == 4
+    assert c["fallRemovedSingle"] == 0
+    assert c["fallRemovedMulti"] == 0
+    assert c["fallRemovedEssays"] == 0
+    assert c["errataSingle"] == 5
+    assert c["errataMulti"] == 1
+    assert 350 <= c["singleUnique"] <= 379
+    assert 340 <= c["multiUnique"] <= 367
 
 
 def test_single_choice_completeness_and_explanations():
     singles = _load("single.json")
-    assert len(singles) == 361
-    assert [q["num"] for q in singles] == list(range(1, 362))
+    assert len(singles) == 379
+    assert [q["num"] for q in singles] == list(range(1, 380))
+    added = 0
     for q in singles:
         assert q["id"] == f"S{q['num']}"
         assert q["type"] == "single"
+        assert q["revision"] in {"common", "added", "removed"}
+        assert isinstance(q["inFall2026"], bool)
+        if q["revision"] == "added":
+            added += 1
         assert len(q["stem"].strip()) >= 5
         assert set(q["options"].keys()) == {"A", "B", "C", "D"}
         assert q["officialAnswer"] in {"A", "B", "C", "D"}
@@ -50,15 +63,24 @@ def test_single_choice_completeness_and_explanations():
         exp = q["explanation"]
         assert len(exp["basis"].strip()) >= 12, f"Thin basis on {q['id']}"
         assert len(exp["options"].strip()) >= 15, f"Thin options analysis on {q['id']}"
+    assert added == 18
+    # Verify Fall 2026 newly detected errata on S369 (official B vs textbook C)
+    s369 = singles[368]
+    assert s369["officialAnswer"] == "B" and s369["recommendedAnswer"] == "C" and s369["errata"]
 
 
 def test_multi_choice_completeness_and_explanations():
     multis = _load("multi.json")
-    assert len(multis) == 351
-    assert [q["num"] for q in multis] == list(range(1, 352))
+    assert len(multis) == 367
+    assert [q["num"] for q in multis] == list(range(1, 368))
+    added = 0
     for q in multis:
         assert q["id"] == f"M{q['num']}"
         assert q["type"] == "multi"
+        assert q["revision"] in {"common", "added", "removed"}
+        assert isinstance(q["inFall2026"], bool)
+        if q["revision"] == "added":
+            added += 1
         assert len(q["stem"].strip()) >= 5
         assert set(q["options"].keys()) == {"A", "B", "C", "D"}
         for key in ("officialAnswer", "recommendedAnswer"):
@@ -72,15 +94,21 @@ def test_multi_choice_completeness_and_explanations():
         exp = q["explanation"]
         assert len(exp["basis"].strip()) >= 12, f"Thin basis on {q['id']}"
         assert len(exp["options"].strip()) >= 15, f"Thin options analysis on {q['id']}"
+    assert added == 16
 
 
 def test_essays_completeness_and_structured_answers():
     essays = _load("essays.json")
-    assert len(essays) == 106
-    assert [e["num"] for e in essays] == list(range(1, 107))
+    assert len(essays) == 110
+    assert [e["num"] for e in essays] == list(range(1, 111))
     hotspots = 0
+    added = 0
     for e in essays:
         assert e["id"] == f"E{e['num']}"
+        assert e["revision"] in {"common", "added", "removed"}
+        assert isinstance(e["inFall2026"], bool)
+        if e["revision"] == "added":
+            added += 1
         assert len(e["title"].strip()) >= 4, f"Missing title on {e['id']}"
         assert len(e["materials"]) >= 1, f"Missing materials on {e['id']}"
         assert all(len(m["text"].strip()) >= 10 for m in e["materials"]), f"Short material on {e['id']}"
@@ -94,7 +122,8 @@ def test_essays_completeness_and_structured_answers():
             assert len(sq["analysis"].strip()) >= 40, f"Too short analysis on {e['id']}"
         if e.get("isRecentHotspot"):
             hotspots += 1
-    assert hotspots >= 15, f"Expected recent hotspots (90-106 etc.), found {hotspots}"
+    assert hotspots >= 35, f"Expected recent hotspots (including E107-E110), found {hotspots}"
+    assert added == 4
 
 
 def test_knowledge_topics_principles_and_cloze_markers():

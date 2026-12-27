@@ -1,4 +1,5 @@
-import { esc } from "./quiz.js";
+import { esc, renderRevisionTag } from "./quiz.js";
+import { matchesTermScope } from "./engine.js";
 
 export function createEssaysController({ data, store, ui }) {
   const state = {
@@ -11,7 +12,9 @@ export function createEssaysController({ data, store, ui }) {
 
   function getFiltered() {
     const st = store.getState();
+    const termScope = st.settings.termScope || "all";
     return data.essays.filter((e) => {
+      if (!matchesTermScope(e, termScope)) return false;
       if (state.filterMode === "hotspot" && !e.isRecentHotspot) return false;
       if (state.filterMode === "review" && st.essayStatus[e.id] !== "review") return false;
       if (state.filterMode === "mastered" && st.essayStatus[e.id] !== "mastered") return false;
@@ -23,6 +26,9 @@ export function createEssaysController({ data, store, ui }) {
   }
 
   function openEssay(opts = {}) {
+    if ("termScope" in opts && opts.termScope) {
+      store.updateSetting("termScope", opts.termScope);
+    }
     if ("filterMode" in opts) state.filterMode = opts.filterMode;
     if ("principleId" in opts) state.principleId = opts.principleId || 0;
     if ("topicId" in opts) state.topicId = opts.topicId || 0;
@@ -32,7 +38,11 @@ export function createEssaysController({ data, store, ui }) {
   function render(container) {
     const list = getFiltered();
     const st = store.getState();
-    const hotspotCount = data.essays.filter((e) => e.isRecentHotspot).length;
+    const termScope = st.settings.termScope || "all";
+    const scopedEssays = data.essays.filter((e) => matchesTermScope(e, termScope));
+    const fallAddedCnt = data.essays.filter((e) => e.revision === "added").length;
+    const fallInBankCnt = data.essays.filter((e) => e.inFall2026 !== false).length;
+    const hotspotCount = scopedEssays.filter((e) => e.isRecentHotspot).length;
     const masteredCount = Object.values(st.essayStatus).filter((v) => v === "mastered").length;
 
     if (state.activeId) {
@@ -51,14 +61,14 @@ export function createEssaysController({ data, store, ui }) {
       <div class="stage-inner-wide">
         <div class="page-head">
           <div>
-            <h1 class="page-title">材料分析题全量精解（106 题）</h1>
-            <p class="page-desc">补齐原题库全部缺失参考答案 · 默认遮挡先思后看 · 已熟背 ${masteredCount} / ${data.essays.length} 题</p>
+            <h1 class="page-title">材料分析题全量精解（${data.essays.length} 题）</h1>
+            <p class="page-desc">补齐原题库全部缺失参考答案（含 26 秋新增 ${fallAddedCnt} 题） · 默认遮挡先思后看 · 已熟背 ${masteredCount} / ${data.essays.length} 题</p>
           </div>
         </div>
 
         <div class="toolbar">
           <div class="pill-scroll">
-            <button type="button" class="pill ${state.filterMode === "all" ? "active" : ""}" data-efilter="all">全部 (${data.essays.length})</button>
+            <button type="button" class="pill ${state.filterMode === "all" ? "active" : ""}" data-efilter="all">全部 (${scopedEssays.length})</button>
             <button type="button" class="pill pill-crimson ${state.filterMode === "hotspot" ? "active" : ""}" data-efilter="hotspot">近期热点押题 (${hotspotCount})</button>
             <button type="button" class="pill ${state.filterMode === "review" ? "active" : ""}" data-efilter="review">待强化</button>
             <button type="button" class="pill ${state.filterMode === "mastered" ? "active" : ""}" data-efilter="mastered">已熟背 (${masteredCount})</button>
@@ -67,6 +77,11 @@ export function createEssaysController({ data, store, ui }) {
         </div>
 
         <div class="toolbar">
+          <select class="select-ctrl select-scope" id="essayScopeSel" aria-label="材料题题库范围">
+            <option value="all" ${termScope === "all" ? "selected" : ""}>全部题库 (${data.essays.length})</option>
+            <option value="fall_new" ${termScope === "fall_new" ? "selected" : ""}>仅练26秋新增 (${fallAddedCnt})</option>
+            <option value="fall" ${termScope === "fall" ? "selected" : ""}>26秋修订版 (${fallInBankCnt}，不含删减)</option>
+          </select>
           <select class="select-ctrl" id="essayPrincipleSel" aria-label="按17条核心原理筛选">
             <option value="0">按 17 条核心原理筛选（全部）</option>
             ${pOptions}
@@ -80,7 +95,7 @@ export function createEssaysController({ data, store, ui }) {
 
         ${
           list.length === 0
-            ? `<div class="sheet empty-state"><h3>暂无匹配的材料分析题</h3><p>试试放宽筛选条件查看全部 106 道大题。</p><button type="button" class="btn btn-primary" id="btnResetEssayFilters">重置筛选</button></div>`
+            ? `<div class="sheet empty-state"><h3>暂无匹配的材料分析题</h3><p>试试放宽筛选条件查看全部 ${data.essays.length} 道大题。</p><button type="button" class="btn btn-primary" id="btnResetEssayFilters">重置筛选</button></div>`
             : `<div class="essay-list">
                 ${list
                   .map((e) => {
@@ -101,7 +116,7 @@ export function createEssaysController({ data, store, ui }) {
                             ${statusBadge}
                             ${st.bookmarks[e.id] ? `<span class="badge badge-amber">★</span>` : ""}
                           </div>
-                          <div class="essay-list-title">${esc(e.title)}</div>
+                          <div class="essay-list-title">${esc(e.title)}${renderRevisionTag(e)}</div>
                           <div class="essay-list-preview">${esc(firstQ)}</div>
                         </div>
                         <span class="badge badge-slate" style="flex-shrink:0;">${e.subQuestions.length} 问</span>
@@ -120,6 +135,10 @@ export function createEssaysController({ data, store, ui }) {
         render(container);
       });
     });
+    container.querySelector("#essayScopeSel")?.addEventListener("change", (ev) => {
+      store.updateSetting("termScope", ev.target.value);
+      render(container);
+    });
     container.querySelector("#essayPrincipleSel")?.addEventListener("change", (ev) => {
       state.principleId = Number(ev.target.value);
       render(container);
@@ -129,6 +148,7 @@ export function createEssaysController({ data, store, ui }) {
       render(container);
     });
     container.querySelector("#btnResetEssayFilters")?.addEventListener("click", () => {
+      store.updateSetting("termScope", "all");
       state.filterMode = "all";
       state.principleId = 0;
       state.topicId = 0;
@@ -183,7 +203,7 @@ export function createEssaysController({ data, store, ui }) {
             ${status === "review" ? `<span class="badge badge-amber">待强化</span>` : ""}
           </div>
 
-          <h1 style="margin:0 0 16px;font-size:21px;line-height:1.4;">${esc(essay.title)}</h1>
+          <h1 style="margin:0 0 16px;font-size:21px;line-height:1.4;">${esc(essay.title)}${renderRevisionTag(essay)}</h1>
 
           ${essay.materials
             .map(

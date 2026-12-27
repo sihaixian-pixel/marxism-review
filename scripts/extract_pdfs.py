@@ -158,11 +158,11 @@ def _parse_mcq_block(num: int, block: str, q_type: str) -> dict[str, Any]:
 
 
 def _parse_single_answers(ans_text: str) -> tuple[dict[int, str], dict[int, str]]:
-    """Parse 361 single-choice answers, returning (answers_by_num, notes_by_num)."""
+    """Parse single-choice answers (supports Spring 361 & Fall 379), returning (answers_by_num, notes_by_num)."""
     answers: dict[int, str] = {}
     notes: dict[int, str] = {}
     cursor = 1
-    for m in re.finditer(r"(\d+)(?:-(\d+))?\.\s*([A-D]+)", ans_text):
+    for m in re.finditer(r"(\d+)(?:-(\d+))?\s*[\.．]\s*([A-D]+)", ans_text):
         start = int(m.group(1))
         end = int(m.group(2)) if m.group(2) else start
         letters = m.group(3)
@@ -171,6 +171,11 @@ def _parse_single_answers(ans_text: str) -> tuple[dict[int, str], dict[int, str]
             start = 346
             for n in range(346, 351):
                 notes[n] = "原题库答案页将 346-350 题组号误印为 345-350（共 5 个字母 DCBDD），已按顺序校对归位。"
+        elif start == 375 and end == 379 and len(letters) == 4 and cursor == 376:
+            # Known Fall 2026 PDF answer-key label typo: "375-379. ADCA" right after "371-375. BDCDA"
+            start = 376
+            for n in range(376, 380):
+                notes[n] = "原题库答案页将 376-379 题组号误印为 375-379（共 4 个字母 ADCA），已按顺序校对归位。"
         expected_len = end - start + 1
         if len(letters) != expected_len:
             raise ValueError(f"Single answer mismatch at {m.group(0)}: expected {expected_len}, got {len(letters)}")
@@ -178,20 +183,19 @@ def _parse_single_answers(ans_text: str) -> tuple[dict[int, str], dict[int, str]
             answers[start + offset] = ch
         cursor = end + 1
 
-    if len(answers) != 361:
-        raise ValueError(f"Expected 361 single answers, got {len(answers)}")
+    if not answers or sorted(answers.keys()) != list(range(1, max(answers) + 1)):
+        raise ValueError(f"Non-contiguous single answers: count={len(answers)}")
     return answers, notes
 
 
 def _parse_multi_answers(ans_text: str) -> dict[int, str]:
-    """Parse 351 multi-choice answers."""
-    # Each line has e.g. "1-5. ABCD ABD BD CD ABCD" or "351. BCD"
+    """Parse multi-choice answers (supports Spring 351 & Fall 367)."""
     answers: dict[int, str] = {}
     for line in ans_text.splitlines():
         line = line.strip()
         if not line:
             continue
-        m = re.match(r"^(\d+)(?:-(\d+))?\.\s*(.+)$", line)
+        m = re.match(r"^(\d+)(?:-(\d+))?\s*[\.．]\s*(.+)$", line)
         if not m:
             continue
         start = int(m.group(1))
@@ -203,8 +207,8 @@ def _parse_multi_answers(ans_text: str) -> dict[int, str]:
         for offset, tok in enumerate(tokens):
             answers[start + offset] = "".join(sorted(tok))
 
-    if len(answers) != 351:
-        raise ValueError(f"Expected 351 multi answers, got {len(answers)}")
+    if not answers or sorted(answers.keys()) != list(range(1, max(answers) + 1)):
+        raise ValueError(f"Non-contiguous multi answers: count={len(answers)}")
     return answers
 
 
@@ -247,7 +251,7 @@ def extract_question_bank(pdf_path: Path) -> dict[str, Any]:
     single_ans, single_ans_notes = _parse_single_answers(a1_text)
     multi_ans = _parse_multi_answers(a2_text)
 
-    single_blocks = _split_sequential_blocks(sec1_body, 361)
+    single_blocks = _split_sequential_blocks(sec1_body, len(single_ans))
     singles = []
     for num, blk in single_blocks:
         q = _parse_mcq_block(num, blk, "single")
@@ -258,14 +262,23 @@ def extract_question_bank(pdf_path: Path) -> dict[str, Any]:
             )
         singles.append(q)
 
-    multi_blocks = _split_sequential_blocks(sec2_body, 351)
+    multi_blocks = _split_sequential_blocks(sec2_body, len(multi_ans))
     multis = []
     for num, blk in multi_blocks:
         q = _parse_mcq_block(num, blk, "multi")
         q["officialAnswer"] = multi_ans[num]
         multis.append(q)
 
-    essay_blocks = _split_sequential_blocks(sec3_body, 106, allow_bare_num=True)
+    # Detect sequential essay count automatically (106 in Spring 2026, 110 in Fall 2026)
+    essay_blocks = None
+    for guess in range(140, 80, -1):
+        try:
+            essay_blocks = _split_sequential_blocks(sec3_body, guess, allow_bare_num=True)
+            break
+        except ValueError:
+            continue
+    if essay_blocks is None:
+        raise ValueError("Could not detect sequential essay blocks")
     essays = []
     for num, blk in essay_blocks:
         essays.append({
@@ -279,6 +292,64 @@ def extract_question_bank(pdf_path: Path) -> dict[str, Any]:
         "multi": multis,
         "essays": essays,
     }
+
+
+def _rev_key_mcq(q: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
+    norm = lambda s: re.sub(r"\s+", "", s.translate(FULLWIDTH_MAP))
+    return (norm(q["stem"]), tuple(norm(q["options"][c]) for c in "ABCD"))
+
+
+def _rev_key_essay(e: dict[str, Any]) -> str:
+    return re.sub(r"\s+", "", e["rawText"].translate(FULLWIDTH_MAP))
+
+
+def tag_semester_revisions(spring_bank: dict[str, Any], fall_bank: dict[str, Any]) -> dict[str, Any]:
+    """Compare Spring 2026 and Fall 2026 banks without deleting removed questions.
+
+    Marks every question with:
+    - revision: 'common' | 'added' | 'removed'
+    - inFall2026: True for common/added, False for removed
+    """
+    out: dict[str, Any] = {}
+    for sec in ("single", "multi"):
+        spring_items = spring_bank[sec]
+        fall_items = fall_bank[sec]
+        spring_keys = {_rev_key_mcq(q) for q in spring_items}
+        fall_keys = {_rev_key_mcq(q) for q in fall_items}
+
+        combined = []
+        for q in fall_items:
+            item = dict(q)
+            is_new = _rev_key_mcq(q) not in spring_keys
+            item["revision"] = "added" if is_new else "common"
+            item["inFall2026"] = True
+            combined.append(item)
+
+        # Keep any deleted Spring questions at the end with revision='removed' (never delete)
+        for q in spring_items:
+            if _rev_key_mcq(q) not in fall_keys:
+                item = dict(q)
+                item["revision"] = "removed"
+                item["inFall2026"] = False
+                combined.append(item)
+        out[sec] = combined
+
+    spring_e_keys = {_rev_key_essay(e) for e in spring_bank["essays"]}
+    fall_e_keys = {_rev_key_essay(e) for e in fall_bank["essays"]}
+    combined_e = []
+    for e in fall_bank["essays"]:
+        item = dict(e)
+        item["revision"] = "added" if _rev_key_essay(e) not in spring_e_keys else "common"
+        item["inFall2026"] = True
+        combined_e.append(item)
+    for e in spring_bank["essays"]:
+        if _rev_key_essay(e) not in fall_e_keys:
+            item = dict(e)
+            item["revision"] = "removed"
+            item["inFall2026"] = False
+            combined_e.append(item)
+    out["essays"] = combined_e
+    return out
 
 
 def _normalize_for_dedup(text: str) -> str:
@@ -441,11 +512,16 @@ def main() -> None:
     syllabus_pdf = Path(
         "C:/Users/sinzhilin/.gemini/antigravity/brain/1c1e9f5e-cdd5-4629-87a9-eed7667e4fce/.user_uploaded/media_1797995317746_ab26ca6c.pdf"
     )
-    bank_pdf = Path(
+    spring_bank_pdf = Path(
         "C:/Users/sinzhilin/.gemini/antigravity/brain/1c1e9f5e-cdd5-4629-87a9-eed7667e4fce/.user_uploaded/media_1797995352190_368b4a91.pdf"
     )
+    fall_bank_pdf = Path(
+        "C:/Users/sinzhilin/.gemini/antigravity/brain/1c1e9f5e-cdd5-4629-87a9-eed7667e4fce/.user_uploaded/media_1798370406634_4d1c920f.pdf"
+    )
 
-    bank = extract_question_bank(bank_pdf)
+    spring_bank = extract_question_bank(spring_bank_pdf)
+    fall_bank = extract_question_bank(fall_bank_pdf)
+    bank = tag_semester_revisions(spring_bank, fall_bank)
     bank["single"] = mark_conservative_duplicates(bank["single"])
     bank["multi"] = mark_conservative_duplicates(bank["multi"])
     syl = extract_syllabus(syllabus_pdf)

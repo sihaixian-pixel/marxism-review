@@ -50,6 +50,8 @@ def _merge_mcqs(raw_list: list[dict], prefix: str) -> list[dict]:
             "duplicateGroup": raw.get("duplicateGroup"),
             "isPrimary": raw.get("isPrimary", True),
             "duplicatePeers": raw.get("duplicatePeers", []),
+            "revision": raw.get("revision", "common"),
+            "inFall2026": raw.get("inFall2026", True),
             "explanation": {
                 "basis": str(en["basis"]).strip(),
                 "options": str(en["optionsAnalysis"]).strip(),
@@ -84,6 +86,8 @@ def _merge_essays(raw_essays: list[dict]) -> list[dict]:
             "principleIds": sorted({int(x) for x in en.get("principleIds", []) if 1 <= int(x) <= 17}),
             "isRecentHotspot": bool(en.get("isRecentHotspot")),
             "hotspotTag": str(en["hotspotTag"]).strip() if en.get("hotspotTag") else None,
+            "revision": raw.get("revision", "common"),
+            "inFall2026": raw.get("inFall2026", True),
             "subQuestions": [
                 {
                     "label": str(sq["label"]).strip(),
@@ -129,7 +133,7 @@ def main() -> None:
 
     meta = {
         "title": "马克思主义基本原理 · 期末复习与刷题站",
-        "edition": "依据《马克思主义基本原理（2023年版）》与复习题库整理",
+        "edition": "依据《马克思主义基本原理（2023年版）》与 2026 秋季修订题库整理",
         "counts": {
             "single": len(singles),
             "singleUnique": sum(1 for q in singles if q["isPrimary"]),
@@ -141,6 +145,29 @@ def main() -> None:
             "principles": len(knowledge["principles"]),
             "errataSingle": sum(1 for q in singles if q["errata"]),
             "errataMulti": sum(1 for q in multis if q["errata"]),
+            "fallAddedSingle": sum(1 for q in singles if q["revision"] == "added"),
+            "fallAddedMulti": sum(1 for q in multis if q["revision"] == "added"),
+            "fallAddedEssays": sum(1 for e in essays if e["revision"] == "added"),
+            "fallRemovedSingle": sum(1 for q in singles if q["revision"] == "removed"),
+            "fallRemovedMulti": sum(1 for q in multis if q["revision"] == "removed"),
+            "fallRemovedEssays": sum(1 for e in essays if e["revision"] == "removed"),
+            "fallInBankSingle": sum(1 for q in singles if q["inFall2026"]),
+            "fallInBankMulti": sum(1 for q in multis if q["inFall2026"]),
+            "fallInBankEssays": sum(1 for e in essays if e["inFall2026"]),
+        },
+        "revisionSummary": {
+            "baseEdition": "2026年春季学期修订",
+            "currentEdition": "2026年秋季学期修订",
+            "addedTotal": (
+                sum(1 for q in singles if q["revision"] == "added")
+                + sum(1 for q in multis if q["revision"] == "added")
+                + sum(1 for e in essays if e["revision"] == "added")
+            ),
+            "removedTotal": (
+                sum(1 for q in singles if q["revision"] == "removed")
+                + sum(1 for q in multis if q["revision"] == "removed")
+                + sum(1 for e in essays if e["revision"] == "removed")
+            ),
         },
         "topics": [
             {"id": t["id"], "code": t["code"], "title": t["title"], "short": t["short"]}

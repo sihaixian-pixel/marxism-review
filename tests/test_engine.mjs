@@ -280,3 +280,35 @@ test("decideAutoAdvance advances on correct single/multi, stays and explains on 
     { shouldAdvance: false, showExplanation: true, reason: "disabled" }
   );
 });
+
+test("filterQuestions and buildMockExam support termScope (all, fall, fall_new) with added/removed tags", () => {
+  const qs = [
+    { id: "S1", num: 1, type: "single", topicId: 1, principleIds: [], isPrimary: true, errata: null, revision: "common", inFall2026: true, officialAnswer: "A", recommendedAnswer: "A" },
+    { id: "S2", num: 2, type: "single", topicId: 1, principleIds: [], isPrimary: true, errata: null, revision: "removed", inFall2026: false, officialAnswer: "A", recommendedAnswer: "A" },
+    { id: "S3", num: 3, type: "single", topicId: 1, principleIds: [], isPrimary: true, errata: null, revision: "added", inFall2026: true, officialAnswer: "B", recommendedAnswer: "B" },
+    { id: "S4", num: 4, type: "single", topicId: 1, principleIds: [], isPrimary: false, errata: null, revision: "added", inFall2026: true, officialAnswer: "B", recommendedAnswer: "B" },
+  ];
+
+  // "all": includes common, removed, and added (respecting dedup)
+  assert.deepEqual(filterQuestions(qs, { dedup: false, termScope: "all" }).map((q) => q.id), ["S1", "S2", "S3", "S4"]);
+  // "fall": excludes removed questions (inFall2026 === false)
+  assert.deepEqual(filterQuestions(qs, { dedup: false, termScope: "fall" }).map((q) => q.id), ["S1", "S3", "S4"]);
+  // "fall_new": includes only newly added Fall 2026 questions (never hides an added question even when dedup is true)
+  assert.deepEqual(filterQuestions(qs, { dedup: true, termScope: "fall_new" }).map((q) => q.id), ["S3", "S4"]);
+
+  // Mock exam with termScope = "fall" excludes removed questions; "fall_new" draws only newly added
+  const examFall = buildMockExam({ singles: qs, multis: [], essays: [] }, { singleCount: 10, multiCount: 0, essayCount: 0, dedup: false, termScope: "fall" });
+  assert.deepEqual(examFall.singles.map((q) => q.id).sort(), ["S1", "S3", "S4"]);
+
+  const examNew = buildMockExam({ singles: qs, multis: [], essays: [] }, { singleCount: 10, multiCount: 0, essayCount: 0, dedup: true, termScope: "fall_new" });
+  assert.deepEqual(examNew.singles.map((q) => q.id).sort(), ["S3", "S4"]);
+});
+
+test("store defaults termScope to all and persists scope preference", () => {
+  const storage = makeMemoryStorage();
+  const s1 = createStore(storage);
+  assert.equal(s1.getState().settings.termScope, "all");
+  s1.updateSetting("termScope", "fall_new");
+  const s2 = createStore(storage);
+  assert.equal(s2.getState().settings.termScope, "fall_new");
+});

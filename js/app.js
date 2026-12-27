@@ -1,6 +1,6 @@
 import { createStore } from "./store.js";
-import { globalSearch } from "./engine.js";
-import { createQuizController, esc } from "./quiz.js";
+import { globalSearch, matchesTermScope } from "./engine.js";
+import { createQuizController, esc, renderRevisionTag } from "./quiz.js";
 import { createEssaysController } from "./essays.js";
 import { createKnowledgeController } from "./knowledge.js";
 import { buildPrintDocument } from "./print.js";
@@ -71,8 +71,12 @@ function updateSidebarStats() {
   if (!data) return;
   const st = store.getState();
   const dedup = st.settings.dedup;
-  const sPool = dedup ? data.singles.filter((q) => q.isPrimary !== false) : data.singles;
-  const mPool = dedup ? data.multis.filter((q) => q.isPrimary !== false) : data.multis;
+  const termScope = st.settings.termScope || "all";
+  const filterPool = (arr) =>
+    arr.filter((q) => matchesTermScope(q, termScope) && (termScope === "fall_new" || !dedup || q.isPrimary !== false));
+  const sPool = filterPool(data.singles);
+  const mPool = filterPool(data.multis);
+  const ePool = data.essays.filter((e) => matchesTermScope(e, termScope));
   const objTotal = sPool.length + mPool.length;
   const objDone = [...sPool, ...mPool].filter((q) => st.answers[q.id]).length;
   const pct = objTotal ? Math.round((objDone / objTotal) * 100) : 0;
@@ -89,7 +93,7 @@ function updateSidebarStats() {
   if (wrongEl) wrongEl.textContent = String(Object.keys(st.wrongIds).length);
   if (sEl) sEl.textContent = String(sPool.length);
   if (mEl) mEl.textContent = String(mPool.length);
-  if (eEl) eEl.textContent = String(data.essays.length);
+  if (eEl) eEl.textContent = String(ePool.length);
 }
 
 function syncActiveNav(view) {
@@ -131,8 +135,11 @@ function syncActiveNav(view) {
 function renderHome(container) {
   const st = store.getState();
   const dedup = st.settings.dedup;
-  const sPool = dedup ? data.singles.filter((q) => q.isPrimary !== false) : data.singles;
-  const mPool = dedup ? data.multis.filter((q) => q.isPrimary !== false) : data.multis;
+  const termScope = st.settings.termScope || "all";
+  const filterPool = (arr) =>
+    arr.filter((q) => matchesTermScope(q, termScope) && (termScope === "fall_new" || !dedup || q.isPrimary !== false));
+  const sPool = filterPool(data.singles);
+  const mPool = filterPool(data.multis);
 
   const sDone = sPool.filter((q) => st.answers[q.id]).length;
   const mDone = mPool.filter((q) => st.answers[q.id]).length;
@@ -140,6 +147,12 @@ function renderHome(container) {
   const errataCnt = [...data.singles, ...data.multis].filter((q) => q.errata).length;
   const essayMastered = Object.values(st.essayStatus).filter((v) => v === "mastered").length;
   const hotspotCnt = data.essays.filter((e) => e.isRecentHotspot).length;
+  const fallNewSingle = data.singles.filter((q) => q.revision === "added").length;
+  const fallNewMulti = data.multis.filter((q) => q.revision === "added").length;
+  const fallNewEssay = data.essays.filter((e) => e.revision === "added").length;
+  const fallNewTotal = fallNewSingle + fallNewMulti + fallNewEssay;
+  const scopeLabel =
+    termScope === "fall_new" ? "仅练26秋新增" : termScope === "fall" ? "26秋修订版（不含删减）" : dedup ? "已去重精刷" : "全量原题";
 
   const topicRows = data.meta.topics
     .map((t) => {
@@ -162,16 +175,17 @@ function renderHome(container) {
           <div>
             <h1>马克思主义基本原理 · 期末复习站</h1>
             <p class="home-hero-sub">
-              收录全量 <strong>361 单选 + 351 多选 + 106 材料分析题</strong> 与 <strong>15 专题 / 17 核心原理</strong>，逐题配备 2023 版教材解析、原题库勘误双标与挖空背诵。
+              同步 <strong>2026 年秋季学期修订题库</strong>，共收录 <strong>${data.singles.length} 单选 + ${data.multis.length} 多选 + ${data.essays.length} 材料分析题</strong>（较春季新增 ${fallNewTotal} 题、删减 0 题）与 <strong>15 专题 / 17 核心原理</strong>，逐题配备 2023 版教材解析与原题库勘误双标。
             </p>
           </div>
-          <span class="badge badge-cobalt">2023版教材精校</span>
+          <span class="badge badge-cobalt">2026秋修订 · 2023版教材</span>
         </div>
         <div class="home-actions">
           <button type="button" class="btn btn-primary" data-home-go="single">继续刷单选题</button>
           <button type="button" class="btn btn-outline" data-home-go="multi">刷多项选择题</button>
+          <button type="button" class="btn btn-soft" id="btnHomeFallNew">只刷26秋新增题 (${fallNewTotal})</button>
           <button type="button" class="btn btn-outline" id="btnHomeHotEssays">近期热点材料题 (${hotspotCnt})</button>
-          <button type="button" class="btn btn-soft" data-home-go="principles">17 条原理挖空背诵</button>
+          <button type="button" class="btn btn-outline" data-home-go="principles">17 条原理挖空背诵</button>
         </div>
       </section>
 
@@ -179,7 +193,7 @@ function renderHome(container) {
         <button type="button" class="stat-cell" data-home-go="single">
           <div class="stat-val">${sDone} <span style="font-size:14px;color:var(--ink-muted);">/ ${sPool.length}</span></div>
           <div class="stat-lbl">单选题进度</div>
-          <div class="stat-sub">${dedup ? "已去重精刷" : "全量原题"}</div>
+          <div class="stat-sub">${scopeLabel}</div>
         </button>
         <button type="button" class="stat-cell" data-home-go="multi">
           <div class="stat-val">${mDone} <span style="font-size:14px;color:var(--ink-muted);">/ ${mPool.length}</span></div>
@@ -189,7 +203,7 @@ function renderHome(container) {
         <button type="button" class="stat-cell" data-home-go="essays">
           <div class="stat-val">${essayMastered} <span style="font-size:14px;color:var(--ink-muted);">/ ${data.essays.length}</span></div>
           <div class="stat-lbl">材料分析已熟背</div>
-          <div class="stat-sub">全量 106 题已补齐答案</div>
+          <div class="stat-sub">全量 ${data.essays.length} 题已补齐答案</div>
         </button>
         <button type="button" class="stat-cell" data-home-go="mistakes">
           <div class="stat-val" style="color:${wrongCnt > 0 ? "var(--crimson)" : "var(--green)"};">${wrongCnt}</div>
@@ -212,6 +226,13 @@ function renderHome(container) {
             <span>考前高效率冲刺入口</span>
           </div>
           <div class="quick-feature-list">
+            <button type="button" class="quick-link-card" id="btnHomeFallNewCard">
+              <div>
+                <div class="quick-link-title">2026 秋季修订新增题专练</div>
+                <div class="quick-link-desc">单选 ${fallNewSingle} 题（#362–379）+ 多选 ${fallNewMulti} 题（#352–367）+ 材料 ${fallNewEssay} 题（#107–110），删减 0 题</div>
+              </div>
+              <span class="badge badge-green">新增 ${fallNewTotal} 题</span>
+            </button>
             <button type="button" class="quick-link-card" data-home-go="mock">
               <div>
                 <div class="quick-link-title">期末全真模拟测验（100 分 · 50 分钟）</div>
@@ -245,7 +266,7 @@ function renderHome(container) {
       </div>
 
       <footer class="home-footer-sign">
-        依据《马克思主义基本原理（2023年版）》与复习题库整理 · 本地自动保存进度，分享给同学互不干扰 ·
+        依据《马克思主义基本原理（2023年版）》与 2026 秋季修订题库整理 · 本地自动保存进度，分享给同学互不干扰 ·
         <button type="button" class="disclaimer-link" id="openDisclaimerHome">使用说明与免责声明</button> ·
         <a class="disclaimer-link" href="https://github.com/sihaixian-pixel/marxism-review" target="_blank" rel="noopener noreferrer">GitHub 仓库（欢迎点 ★ Star）</a>
       </footer>
@@ -255,13 +276,20 @@ function renderHome(container) {
   container.querySelectorAll("[data-home-go]").forEach((btn) => {
     btn.addEventListener("click", () => navigate(btn.getAttribute("data-home-go")));
   });
+  const openFallNew = () => {
+    quizCtrl.openQuiz("single", { termScope: "fall_new", status: "all" });
+    navigate("single", { skipReset: true });
+    toast("已切至「仅练 2026 秋季新增题」（可随时切回全部题库）");
+  };
+  container.querySelector("#btnHomeFallNew")?.addEventListener("click", openFallNew);
+  container.querySelector("#btnHomeFallNewCard")?.addEventListener("click", openFallNew);
   container.querySelector("#btnHomeHotEssays").addEventListener("click", () => {
     essaysCtrl.openEssay({ filterMode: "hotspot", principleId: 0, topicId: 0, essayId: null });
     navigate("essays", { skipReset: true });
   });
   container.querySelector("#btnHomeErrata").addEventListener("click", () => {
     const sErr = data.singles.some((q) => q.errata);
-    quizCtrl.openQuiz(sErr ? "single" : "multi", { status: "errata" });
+    quizCtrl.openQuiz(sErr ? "single" : "multi", { termScope: "all", status: "errata" });
     navigate(sErr ? "single" : "multi", { skipReset: true });
   });
   container.querySelectorAll("[data-home-topic]").forEach((btn) => {
@@ -293,7 +321,7 @@ function renderMistakes(container) {
               ${q.errata ? `<span class="badge badge-crimson">勘误</span>` : ""}
               <span class="badge badge-green">答案：${esc(q.recommendedAnswer)}</span>
             </div>
-            <div style="font-size:14.5px;color:var(--ink-primary);">${esc(q.stem)}</div>
+            <div style="font-size:14.5px;color:var(--ink-primary);">${esc(q.stem)}${renderRevisionTag(q)}</div>
           </button>
           ${
             isWrong
@@ -353,7 +381,7 @@ function renderMistakes(container) {
                   <div class="setting-row">
                     <button type="button" style="text-align:left;flex:1;" data-jump-essay="${e.id}">
                       <span class="badge badge-cobalt">材料 #${e.num}</span>
-                      <span style="margin-left:8px;font-weight:600;">${esc(e.title)}</span>
+                      <span style="margin-left:8px;font-weight:600;">${esc(e.title)}${renderRevisionTag(e)}</span>
                     </button>
                   </div>`
                 )
@@ -429,6 +457,17 @@ function renderTools(container) {
         <h3 class="section-heading">刷题与判分偏好</h3>
         <div class="setting-row">
           <div>
+            <div class="setting-title">练习题库范围（学期版本）</div>
+            <div class="setting-desc">可切换练习全部题库、2026 秋季修订版（不含删减）或仅练 2026 秋季新增题（单选 18 + 多选 16 + 材料 4）</div>
+          </div>
+          <select class="select-ctrl" id="selTermScopeTools" aria-label="练习题库范围">
+            <option value="all" ${(st.settings.termScope || "all") === "all" ? "selected" : ""}>全部题库（共 ${data.singles.length + data.multis.length + data.essays.length} 题）</option>
+            <option value="fall_new" ${(st.settings.termScope || "all") === "fall_new" ? "selected" : ""}>仅练 26 秋新增题（38 题）</option>
+            <option value="fall" ${(st.settings.termScope || "all") === "fall" ? "selected" : ""}>26 秋修订版（不含删减）</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
             <div class="setting-title">勘误题判分标准</div>
             <div class="setting-desc">针对原题库与 2023 版教材答案存在分歧的题目，决定如何判正误</div>
           </div>
@@ -496,8 +535,9 @@ function renderTools(container) {
         </div>
         <div class="disclaimer-section-title">核心功能小指南</div>
         <ul class="disclaimer-guide-list">
+          <li><strong>2026 秋季修订标注与范围切换：</strong>本次修订较春季共新增 38 题（单选 #362–379 共 18 题、多选 #352–367 共 16 题、材料 #107–110 共 4 题），删减 0 题；题干后方带 <strong>新增题 / 删减题</strong> 标签，可在刷题页、材料题页与模拟考自由切换「全部题库」「仅练26秋新增」或「26秋修订版（不含删减）」。</li>
           <li><strong>答对自动跳题（默认开启）：</strong>单选、多选通用——选对时绿标轻提示并自动切到下一题，<strong>做错时停在当前题并展开完整解析</strong>，同时自动收进错题本（刷题页顶栏可随时开关）。</li>
-          <li><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；需要按原题号核对时关闭即可。</li>
+          <li><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 379→371 题，多选 367→361 题），不隐藏含不同干扰项的变式题；需要按原题号核对时关闭即可。</li>
           <li><strong>背题模式：</strong>开启后直接高亮正确答案并展开教材解析，不用逐题点选，适合考前速览。</li>
           <li><strong>勘误题（双标提醒）：</strong>对原题库与 2023 版教材答案有分歧的题目同时标出原答案（防机考踩坑）与教材核对建议。</li>
           <li><strong>挖空背诵与模拟考：</strong>17 条原理与 15 专题支持一键遮挡关键词自测；模拟测验默认按单选 2 分×9 + 多选 4 分×8 + 材料题 25 分×2 = 100 分（限时 50 分钟）组卷。</li>
@@ -505,7 +545,7 @@ function renderTools(container) {
         <div class="disclaimer-section-title">免责声明与数据说明</div>
         <ol class="disclaimer-list">
           <li><strong>学习用途：</strong>本站由个人整理制作，仅作为《马克思主义基本原理》期末复习辅助工具供同学交流使用，非学校或教研室官方发布，不作任何商业用途。</li>
-          <li><strong>内容与答案说明：</strong>客观题题干及原答案依据课程练习题库录入；逐题解析、106 道材料分析题参考答案、知识点精讲及勘误提示均对照《马克思主义基本原理（2023年版）》并结合 AI 辅助核校生成，虽已尽力核对，仍难免存在疏漏或与课堂表述略有出入之处。<strong>复习与作答请一切以统编教材、课堂讲授及正式考试标准为准</strong>；标有“勘误提醒”的题目已同时保留原题库答案与教材核对建议，请结合机考实际自行甄别。</li>
+          <li><strong>内容与答案说明：</strong>客观题题干及原答案依据课程练习题库录入；逐题解析、110 道材料分析题参考答案、知识点精讲及勘误提示均对照《马克思主义基本原理（2023年版）》并结合 AI 辅助核校生成，虽已尽力核对，仍难免存在疏漏或与课堂表述略有出入之处。<strong>复习与作答请一切以统编教材、课堂讲授及正式考试标准为准</strong>；标有“勘误提醒”的题目已同时保留原题库答案与教材核对建议，请结合机考实际自行甄别。</li>
           <li><strong>隐私、独立存储与清空：</strong>本站为纯静态页面，不注册、不上传任何个人数据。每个人的进度均保存在各自设备浏览器本地，同学间完全独立、同设备再次打开自动续接；清理缓存会重置本地进度，可在本页随时导出 JSON 备份或清空重刷。</li>
           <li><strong>纠错与调整：</strong>如发现题目错漏或解析不妥欢迎联系作者修正；若涉及版权或其他不便公开之处，告知后将第一时间调整或下线。</li>
         </ol>
@@ -514,9 +554,17 @@ function renderTools(container) {
       <section class="sheet">
         <div class="section-heading">
           <span>更新日志</span>
-          <span class="badge badge-cobalt">当前 v1.1.0</span>
+          <span class="badge badge-cobalt">当前 v1.2.0</span>
         </div>
         <div class="kb-item-block" style="padding-top:4px;">
+          <h4 class="kb-item-heading" style="font-size:14.5px;">v1.2.0（2026-12-27）</h4>
+          <ul class="kb-points" style="font-size:13.8px;">
+            <li><strong>同步 2026 年秋季学期修订题库（总题量 818 → 856 题）：</strong>经与春季版逐题无损比对，原有 818 题全部保留（<strong>删减题 0 道</strong>），末尾纯新增 <strong>38 题</strong>（单选 #362–379 共 18 题、多选 #352–367 共 16 题、材料分析 #107–110 共 4 题）。</li>
+            <li><strong>补齐全部 38 道新增题解析与勘误核校：</strong>逐题编写 2023 版教材依据与选项排错，补齐 4 道 2026 年最新时政材料题参考答案（正确政绩观、“十五五”规划纲要文旅与 AI 治理、二十届四中全会与经济工作）；同时校出新增单选 <code>#369</code> 教材勘误双标（原答案 B vs 教材 C）及答案页 <code>375-379</code> 印刷错位。</li>
+            <li><strong>新增题干后方「新增题 / 删减题」标签与学期范围切换：</strong>单选、多选、材料题、模拟考及设置页全面支持切换「全部题库」「仅练26秋新增」与「26秋修订版（不含删减）」，并保留删减题标注机制以备后续修订。</li>
+          </ul>
+        </div>
+        <div class="kb-item-block">
           <h4 class="kb-item-heading" style="font-size:14.5px;">v1.1.0（2026-12-27）</h4>
           <ul class="kb-points" style="font-size:13.8px;">
             <li><strong>新增「答对自动跳题 / 答错停看解析」（默认开启，单选与多选通用）：</strong>选对后绿标轻提示并自动进入下一题；做错后自动停留在当前题并完整展开教材解析、同步收入错题本；含勘误提醒题仍停留提示防踩坑。</li>
@@ -562,6 +610,12 @@ function renderTools(container) {
     const pr = document.getElementById("printRoot");
     pr.innerHTML = buildPrintDocument({ data, store, sections });
     window.print();
+  });
+
+  container.querySelector("#selTermScopeTools")?.addEventListener("change", (ev) => {
+    store.updateSetting("termScope", ev.target.value);
+    updateSidebarStats();
+    toast("已更新练习题库范围");
   });
 
   container.querySelector("#selGradingMode").addEventListener("change", (ev) => {
@@ -662,7 +716,8 @@ function navigate(view, opts = {}) {
 function renderSearchResults(rawQuery) {
   const box = document.getElementById("searchResults");
   if (!rawQuery.trim()) {
-    box.innerHTML = `<div class="search-empty-hint">支持跨全站 818 道原题、15 个专题与 17 条核心原理瞬时定位。试试输入 <code>单选91</code>、<code>剩余价值</code> 或 <code>新质生产力</code>。</div>`;
+    const totalAll = data ? data.singles.length + data.multis.length + data.essays.length : 856;
+    box.innerHTML = `<div class="search-empty-hint">支持跨全站 ${totalAll} 道原题、15 个专题与 17 条核心原理瞬时定位。试试输入 <code>单选369</code>、<code>材料107</code>、<code>正确政绩观</code> 或 <code>新质生产力</code>。</div>`;
     return;
   }
   const res = globalSearch(data, rawQuery, 10);
@@ -688,19 +743,19 @@ function renderSearchResults(rawQuery) {
   if (res.singles.length) {
     html += `<div class="search-group-title">单选题 (${res.singles.length})</div>`;
     html += res.singles
-      .map((q) => `<button type="button" class="search-hit" data-sr-type="single" data-sr-id="${q.id}"><span class="search-hit-id">单选#${q.num}</span><span class="search-hit-txt">${esc(q.stem)}</span></button>`)
+      .map((q) => `<button type="button" class="search-hit" data-sr-type="single" data-sr-id="${q.id}"><span class="search-hit-id">单选#${q.num}</span><span class="search-hit-txt">${esc(q.stem)}</span>${renderRevisionTag(q)}</button>`)
       .join("");
   }
   if (res.multis.length) {
     html += `<div class="search-group-title">多选题 (${res.multis.length})</div>`;
     html += res.multis
-      .map((q) => `<button type="button" class="search-hit" data-sr-type="multi" data-sr-id="${q.id}"><span class="search-hit-id">多选#${q.num}</span><span class="search-hit-txt">${esc(q.stem)}</span></button>`)
+      .map((q) => `<button type="button" class="search-hit" data-sr-type="multi" data-sr-id="${q.id}"><span class="search-hit-id">多选#${q.num}</span><span class="search-hit-txt">${esc(q.stem)}</span>${renderRevisionTag(q)}</button>`)
       .join("");
   }
   if (res.essays.length) {
     html += `<div class="search-group-title">材料分析题 (${res.essays.length})</div>`;
     html += res.essays
-      .map((e) => `<button type="button" class="search-hit" data-sr-type="essay" data-sr-id="${e.id}"><span class="search-hit-id">材料#${e.num}</span><span class="search-hit-txt">${esc(e.title)}</span></button>`)
+      .map((e) => `<button type="button" class="search-hit" data-sr-type="essay" data-sr-id="${e.id}"><span class="search-hit-id">材料#${e.num}</span><span class="search-hit-txt">${esc(e.title)}</span>${renderRevisionTag(e)}</button>`)
       .join("");
   }
 
@@ -714,7 +769,7 @@ function renderSearchResults(rawQuery) {
         quizCtrl.openQuiz(tp, { questionId: id });
         navigate(tp, { skipReset: true });
       } else if (tp === "essay") {
-        essaysCtrl.openEssay({ filterMode: "all", principleId: 0, topicId: 0, essayId: id });
+        essaysCtrl.openEssay({ termScope: "all", filterMode: "all", principleId: 0, topicId: 0, essayId: id });
         navigate("essays", { skipReset: true });
       } else if (tp === "principle") {
         navigate("principles", { principleId: Number(id) });
@@ -753,11 +808,11 @@ async function boot() {
       navigate("principles", { principleId: pid });
     },
     openQuizWithFilter(mode, opts) {
-      quizCtrl.openQuiz(mode, opts);
+      quizCtrl.openQuiz(mode, { termScope: "all", ...opts });
       navigate(mode, { skipReset: true });
     },
     openEssaysWithFilter(opts) {
-      essaysCtrl.openEssay({ filterMode: "all", principleId: 0, topicId: 0, essayId: null, ...opts });
+      essaysCtrl.openEssay({ termScope: "all", filterMode: "all", principleId: 0, topicId: 0, essayId: null, ...opts });
       navigate("essays", { skipReset: true });
     },
   };

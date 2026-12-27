@@ -9,6 +9,17 @@ export function esc(str) {
     .replace(/'/g, "&#39;");
 }
 
+export function renderRevisionTag(item) {
+  if (!item) return "";
+  if (item.revision === "added") {
+    return `<span class="rev-tag rev-tag-added" title="2026年秋季学期修订新增题">新增题</span>`;
+  }
+  if (item.revision === "removed") {
+    return `<span class="rev-tag rev-tag-removed" title="2026年秋季学期修订已删减（保留供对照）">删减题</span>`;
+  }
+  return "";
+}
+
 function getTopicLabel(meta, topicId) {
   const t = (meta.topics || []).find((x) => x.id === Number(topicId));
   return t ? `${t.code} · ${t.short || t.title}` : `专题 ${topicId}`;
@@ -54,6 +65,7 @@ export function createQuizController({ data, store, ui }) {
       dedup: true,
       preferHotspotEssays: true,
       wrongOnly: false,
+      termScope: "all",
     },
   };
 
@@ -72,6 +84,7 @@ export function createQuizController({ data, store, ui }) {
       src,
       {
         dedup: st.settings.dedup,
+        termScope: st.settings.termScope || "all",
         topicId: quizState.topicId || null,
         principleId: quizState.principleId || null,
         status: quizState.status,
@@ -108,17 +121,27 @@ export function createQuizController({ data, store, ui }) {
     quizState.principleId = opts.principleId ?? 0;
     quizState.status = opts.status ?? "all";
     quizState.pendingMulti.clear();
+    if ("termScope" in opts && opts.termScope) {
+      store.updateSetting("termScope", opts.termScope);
+    }
 
     if (opts.questionId) {
-      // If jumping to a non-primary duplicate while dedup is on, turn off dedup temporarily if not found
+      // Ensure jumping directly to a question is never hidden by termScope or dedup
       refreshFiltered(opts.questionId);
+      if (!quizState.filtered.some((q) => q.id === opts.questionId)) {
+        if (store.getState().settings.termScope !== "all") {
+          store.updateSetting("termScope", "all");
+          refreshFiltered(opts.questionId);
+        }
+      }
       if (!quizState.filtered.some((q) => q.id === opts.questionId)) {
         store.updateSetting("dedup", false);
         refreshFiltered(opts.questionId);
       }
     } else {
       refreshFiltered();
-      if (!opts.topicId && !opts.principleId && quizState.status === "all") {
+      const scope = store.getState().settings.termScope || "all";
+      if (!opts.topicId && !opts.principleId && quizState.status === "all" && scope === "all") {
         const saved = store.getState().lastPos[mode] || 0;
         quizState.index = Math.min(saved, Math.max(0, quizState.filtered.length - 1));
       } else {
@@ -135,9 +158,13 @@ export function createQuizController({ data, store, ui }) {
     refreshFiltered(getCurrentQuestion()?.id);
     const st = store.getState();
     const { dedup, reciteMode, autoAdvance, gradingMode } = st.settings;
+    const termScope = st.settings.termScope || "all";
     const isSingle = quizState.mode === "single";
-    const totalRaw = isSingle ? data.singles.length : data.multis.length;
-    const errataCount = (isSingle ? data.singles : data.multis).filter((q) => q.errata).length;
+    const srcPool = isSingle ? data.singles : data.multis;
+    const totalRaw = srcPool.length;
+    const fallAddedCnt = srcPool.filter((x) => x.revision === "added").length;
+    const fallInBankCnt = srcPool.filter((x) => x.inFall2026 !== false).length;
+    const errataCount = srcPool.filter((q) => q.errata && (termScope === "all" || (termScope === "fall" ? q.inFall2026 !== false : q.revision === "added"))).length;
     const q = getCurrentQuestion();
 
     const topicOptions = (data.meta.topics || [])
@@ -172,8 +199,9 @@ export function createQuizController({ data, store, ui }) {
       ${
         quizState.showHelp
           ? `<div class="help-callout">
+              <div><strong>26秋题库范围与标签：</strong>可在下方下拉框自由切换「全部题库」「仅练26秋新增（单选18 / 多选16 / 材料4）」或「26秋修订版（不含删减）」。秋季新增题会在题干后方带绿色 <strong>新增题</strong> 标签；删减题保留不删并在题干后方标 <strong>删减题</strong>（本次26秋较春季共新增38题、删减0题）。</div>
               <div><strong>答对跳题：</strong>默认开启（单选、多选均生效）。选对时绿标轻提示并自动跳到下一题；<strong>做错时自动停在当前题并展开完整解析</strong>，同时收入错题本；遇到含勘误双标提醒的题目也会停留以便查看。</div>
-              <div><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；想按原题号逐题对照时关闭即可。</div>
+              <div><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 379→371 题，多选 367→361 题），不隐藏含不同干扰项的变式题；想按原题号逐题对照时关闭即可。</div>
               <div><strong>背题模式：</strong>开启后直接高亮正确答案并展开全部教材解析，不用逐题点选，适合考前快速浏览背诵。</div>
               <div><strong>勘误题：</strong>原题库答案与 2023 版教材有分歧的题目会同时显示原答案（防机考踩坑）和教材核对建议。</div>
               <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border-strong);">
@@ -184,6 +212,11 @@ export function createQuizController({ data, store, ui }) {
           : ""
       }
       <div class="toolbar">
+        <select class="select-ctrl select-scope" id="quizScopeSelect" aria-label="题库范围">
+          <option value="all" ${termScope === "all" ? "selected" : ""}>全部题库 (${totalRaw})</option>
+          <option value="fall_new" ${termScope === "fall_new" ? "selected" : ""}>仅练26秋新增 (${fallAddedCnt})</option>
+          <option value="fall" ${termScope === "fall" ? "selected" : ""}>26秋修订版 (${fallInBankCnt}，不含删减)</option>
+        </select>
         <select class="select-ctrl" id="quizTopicSelect" aria-label="按专题筛选">
           <option value="0">全部 15 个专题</option>
           ${topicOptions}
@@ -372,7 +405,7 @@ export function createQuizController({ data, store, ui }) {
             </div>
           </div>
 
-          <h2 class="quiz-stem">${q.num}. ${esc(q.stem)}</h2>
+          <h2 class="quiz-stem">${q.num}. ${esc(q.stem)}${renderRevisionTag(q)}</h2>
           ${q.printNote ? `<div class="quiz-print-note">原卷校对说明：${esc(q.printNote)}</div>` : ""}
 
           <div class="option-list">${optionsHtml}</div>
@@ -457,7 +490,8 @@ export function createQuizController({ data, store, ui }) {
   }
 
   function saveLastPos() {
-    if (!quizState.topicId && !quizState.principleId && quizState.status === "all") {
+    const scope = store.getState().settings.termScope || "all";
+    if (!quizState.topicId && !quizState.principleId && quizState.status === "all" && scope === "all") {
       store.setLastPos(quizState.mode, quizState.index);
     }
   }
@@ -520,6 +554,24 @@ export function createQuizController({ data, store, ui }) {
       });
     });
 
+    const scopeSel = container.querySelector("#quizScopeSelect");
+    if (scopeSel) {
+      scopeSel.addEventListener("change", () => {
+        cancelAutoAdvance();
+        quizState.sessionPinnedId = null;
+        store.updateSetting("termScope", scopeSel.value);
+        quizState.index = 0;
+        quizState.pendingMulti.clear();
+        const labelMap = {
+          all: "已切换为：全部题库",
+          fall_new: "已切换为：仅练 2026 秋季新增题",
+          fall: "已切换为：2026 秋季修订版在册题（不含删减）",
+        };
+        ui.toast(labelMap[scopeSel.value] || "已切换题库范围");
+        renderQuizView(container);
+      });
+    }
+
     const topicSel = container.querySelector("#quizTopicSelect");
     if (topicSel) {
       topicSel.addEventListener("change", () => {
@@ -576,6 +628,7 @@ export function createQuizController({ data, store, ui }) {
     });
 
     container.querySelector("#btnResetQuizFilters")?.addEventListener("click", () => {
+      store.updateSetting("termScope", "all");
       quizState.topicId = 0;
       quizState.principleId = 0;
       quizState.status = "all";
@@ -632,7 +685,9 @@ export function createQuizController({ data, store, ui }) {
     const backdrop = document.getElementById("sheetBackdrop");
     const grid = document.getElementById("sheetGrid");
     document.getElementById("sheetTitle").textContent = `${quizState.mode === "single" ? "单选题" : "多选题"}答题卡`;
-    document.getElementById("sheetSub").textContent = `当前筛选共 ${quizState.filtered.length} 题`;
+    const scopeNow = st.settings.termScope || "all";
+    const scopeTag = scopeNow === "fall_new" ? "仅26秋新增 · " : scopeNow === "fall" ? "26秋修订版 · " : "";
+    document.getElementById("sheetSub").textContent = `${scopeTag}当前筛选共 ${quizState.filtered.length} 题`;
 
     grid.innerHTML = quizState.filtered
       .map((q, idx) => {
@@ -759,6 +814,17 @@ export function createQuizController({ data, store, ui }) {
 
             <div class="setting-row">
               <div>
+                <div class="setting-title">抽题范围（学期版本）</div>
+                <div class="setting-desc">可选全部题库、2026 秋季在册题（不含删减）或仅抽 26 秋季新增题（单选 18 + 多选 16 + 材料 4）</div>
+              </div>
+              <select class="select-ctrl" id="mockTermScope" aria-label="模拟考抽题范围">
+                <option value="all" ${(cfg.termScope || st.settings.termScope || "all") === "all" ? "selected" : ""}>全部题库（856 题）</option>
+                <option value="fall" ${(cfg.termScope || st.settings.termScope || "all") === "fall" ? "selected" : ""}>26秋修订版（不含删减）</option>
+                <option value="fall_new" ${(cfg.termScope || st.settings.termScope || "all") === "fall_new" ? "selected" : ""}>仅抽26秋新增题（38 题）</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
                 <div class="setting-title">使用去重精刷题库</div>
                 <div class="setting-desc">避免同一套卷抽到完全重复的原题</div>
               </div>
@@ -802,6 +868,7 @@ export function createQuizController({ data, store, ui }) {
       });
 
       container.querySelector("#btnStartMock").addEventListener("click", () => {
+        mockState.config.termScope = container.querySelector("#mockTermScope")?.value || "all";
         mockState.config.dedup = container.querySelector("#mockDedup").checked;
         mockState.config.preferHotspotEssays = container.querySelector("#mockHotspot").checked;
         mockState.config.wrongOnly = container.querySelector("#mockWrongOnly").checked;
@@ -842,7 +909,7 @@ export function createQuizController({ data, store, ui }) {
               <span class="badge badge-cobalt">${label} ${idx + 1}</span>
               <span class="badge badge-slate">原题 #${q.num}</span>
             </div>
-            <p class="quiz-stem" style="font-size:16px;margin-bottom:14px;">${esc(q.stem)}</p>
+            <p class="quiz-stem" style="font-size:16px;margin-bottom:14px;">${esc(q.stem)}${renderRevisionTag(q)}</p>
             <div class="option-list">
               ${["A", "B", "C", "D"]
                 .map((c) => {
@@ -870,7 +937,7 @@ export function createQuizController({ data, store, ui }) {
               <div class="sheet" style="margin-bottom:14px;">
                 <div class="quiz-meta-bar">
                   <span class="badge badge-cobalt">材料题 ${idx + 1}</span>
-                  <span class="badge badge-slate">原题 #${e.num} · ${esc(e.title)}</span>
+                  <span class="badge badge-slate">原题 #${e.num} · ${esc(e.title)}${renderRevisionTag(e)}</span>
                   ${e.isRecentHotspot ? `<span class="badge badge-crimson">${esc(e.hotspotTag || "近期热点")}</span>` : ""}
                 </div>
                 ${e.materials
@@ -1030,7 +1097,7 @@ export function createQuizController({ data, store, ui }) {
                     <span class="badge badge-slate">你的选择：${esc(picked)}</span>
                     <span class="badge badge-green">答案：${esc(q.recommendedAnswer)}</span>
                   </div>
-                  <p style="font-weight:600;margin:0 0 8px;">${esc(q.stem)}</p>
+                  <p style="font-weight:600;margin:0 0 8px;">${esc(q.stem)}${renderRevisionTag(q)}</p>
                   <p style="font-size:14px;color:var(--ink-secondary);margin:0 0 4px;"><strong>依据：</strong>${esc(q.explanation?.basis)}</p>
                   <p style="font-size:14px;color:var(--ink-secondary);margin:0;"><strong>排错：</strong>${esc(q.explanation?.options)}</p>
                 </div>
