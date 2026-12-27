@@ -1,4 +1,4 @@
-import { gradeObjectiveAnswer, filterQuestions, buildMockExam, scoreMockExam } from "./engine.js";
+import { gradeObjectiveAnswer, filterQuestions, buildMockExam, scoreMockExam, decideAutoAdvance } from "./engine.js";
 
 export function esc(str) {
   return String(str ?? "")
@@ -29,6 +29,9 @@ export function createQuizController({ data, store, ui }) {
     pendingMulti: new Set(),
     filtered: [],
     showHelp: false,
+    autoAdvanceTimer: null,
+    autoAdvancingId: null,
+    sessionPinnedId: null,
   };
 
   // Mock exam state (default matches real exam: 9×2 + 8×4 + 2×25 = 100 pts, 50 min)
@@ -54,10 +57,18 @@ export function createQuizController({ data, store, ui }) {
     },
   };
 
+  function cancelAutoAdvance() {
+    if (quizState.autoAdvanceTimer) {
+      clearTimeout(quizState.autoAdvanceTimer);
+      quizState.autoAdvanceTimer = null;
+    }
+    quizState.autoAdvancingId = null;
+  }
+
   function refreshFiltered(preserveId = null) {
     const src = quizState.mode === "single" ? data.singles : data.multis;
     const st = store.getState();
-    quizState.filtered = filterQuestions(
+    const list = filterQuestions(
       src,
       {
         dedup: st.settings.dedup,
@@ -67,6 +78,16 @@ export function createQuizController({ data, store, ui }) {
       },
       st
     );
+    // Keep the just-answered question pinned on screen (e.g., wrong answer under "未做" filter) until user steps away
+    if (quizState.sessionPinnedId && !list.some((q) => q.id === quizState.sessionPinnedId)) {
+      const pinned = src.find((q) => q.id === quizState.sessionPinnedId);
+      if (pinned) {
+        const insertAt = list.findIndex((q) => q.num > pinned.num);
+        if (insertAt === -1) list.push(pinned);
+        else list.splice(insertAt, 0, pinned);
+      }
+    }
+    quizState.filtered = list;
     if (preserveId) {
       const idx = quizState.filtered.findIndex((q) => q.id === preserveId);
       if (idx >= 0) {
@@ -80,6 +101,8 @@ export function createQuizController({ data, store, ui }) {
   }
 
   function openQuiz(mode, opts = {}) {
+    cancelAutoAdvance();
+    quizState.sessionPinnedId = null;
     quizState.mode = mode;
     quizState.topicId = opts.topicId ?? 0;
     quizState.principleId = opts.principleId ?? 0;
@@ -135,6 +158,9 @@ export function createQuizController({ data, store, ui }) {
           <button type="button" class="toggle-chip ${dedup ? "on" : ""}" id="btnToggleDedup" title="仅合并题干与选项实质相同的纯重复题">
             <span class="toggle-dot"></span>去重精刷 ${dedup ? "开" : "关"}
           </button>
+          <button type="button" class="toggle-chip ${autoAdvance ? "on" : ""}" id="btnToggleAuto" title="选对自动跳下一题，做错停留并显示解析">
+            <span class="toggle-dot"></span>答对跳题 ${autoAdvance ? "开" : "关"}
+          </button>
           <button type="button" class="toggle-chip ${reciteMode ? "on" : ""}" id="btnToggleRecite" title="背题模式直接亮出答案与解析">
             <span class="toggle-dot"></span>背题模式 ${reciteMode ? "开" : "关"}
           </button>
@@ -146,6 +172,7 @@ export function createQuizController({ data, store, ui }) {
       ${
         quizState.showHelp
           ? `<div class="help-callout">
+              <div><strong>答对跳题：</strong>默认开启（单选、多选均生效）。选对时绿标轻提示并自动跳到下一题；<strong>做错时自动停在当前题并展开完整解析</strong>，同时收入错题本；遇到含勘误双标提醒的题目也会停留以便查看。</div>
               <div><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；想按原题号逐题对照时关闭即可。</div>
               <div><strong>背题模式：</strong>开启后直接高亮正确答案并展开全部教材解析，不用逐题点选，适合考前快速浏览背诵。</div>
               <div><strong>勘误题：</strong>原题库答案与 2023 版教材有分歧的题目会同时显示原答案（防机考踩坑）和教材核对建议。</div>
@@ -272,8 +299,12 @@ export function createQuizController({ data, store, ui }) {
       `
       : "";
 
-    const explanationHtml = showResult
-      ? `
+    const isAutoAdvancingThis = quizState.autoAdvancingId === q.id;
+    const explanationHtml =
+      showResult && isAutoAdvancingThis
+        ? `<div class="auto-advance-bar">✓ 回答正确，正在自动进入下一题…</div>`
+        : showResult
+        ? `
         <div class="explanation-box">
           ${errataHtml}
           <div class="answer-summary-row">
@@ -306,7 +337,7 @@ export function createQuizController({ data, store, ui }) {
           </div>
         </div>
       `
-      : "";
+        : "";
 
     const multiActionHtml =
       !isSingle && !showResult
@@ -353,11 +384,6 @@ export function createQuizController({ data, store, ui }) {
           <button type="button" class="btn btn-outline" id="btnPrevQ" ${quizState.index <= 0 ? "disabled" : ""}>上一题</button>
           <div class="quiz-nav-center">
             <button type="button" class="btn btn-soft btn-sm" id="btnOpenSheet">题卡 ${quizState.index + 1} / ${quizState.filtered.length}</button>
-            ${
-              isSingle
-                ? `<button type="button" class="btn-ghost-sm" id="btnToggleAuto" title="答对后自动跳下一题">${autoAdvance ? "自动跳题:开" : "自动跳题:关"}</button>`
-                : ""
-            }
           </div>
           <button type="button" class="btn btn-primary" id="btnNextQ" ${
             quizState.index >= quizState.filtered.length - 1 ? "disabled" : ""
@@ -374,6 +400,37 @@ export function createQuizController({ data, store, ui }) {
     attachSwipe(container.querySelector("#quizCardSwipe"));
   }
 
+  function applyGradedOutcome(q, choice, g, container) {
+    cancelAutoAdvance();
+    const st = store.getState();
+    const nextItem = quizState.filtered[quizState.index + 1] || null;
+    const decision = decideAutoAdvance(q, g, st.settings, Boolean(nextItem));
+
+    // Pin current question so filtered views (like "未做") never drop it prematurely
+    quizState.sessionPinnedId = q.id;
+    store.recordAnswer(q.id, choice, g.isCorrect);
+
+    if (decision.shouldAdvance && nextItem) {
+      quizState.autoAdvancingId = q.id;
+      renderQuizView(container);
+      const targetNextId = nextItem.id;
+      quizState.autoAdvanceTimer = setTimeout(() => {
+        quizState.autoAdvanceTimer = null;
+        quizState.autoAdvancingId = null;
+        quizState.sessionPinnedId = null;
+        refreshFiltered(targetNextId);
+        saveLastPos();
+        renderQuizView(container);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }, 420);
+    } else {
+      renderQuizView(container);
+      if (decision.reason === "last") {
+        ui.toast("回答正确！已完成当前筛选的最后一题");
+      }
+    }
+  }
+
   function handleSelectOption(letter, container) {
     const q = getCurrentQuestion();
     if (!q) return;
@@ -382,15 +439,7 @@ export function createQuizController({ data, store, ui }) {
 
     if (q.type === "single") {
       const g = gradeObjectiveAnswer(q, letter, st.settings.gradingMode);
-      store.recordAnswer(q.id, letter, g.isCorrect);
-      renderQuizView(container);
-      if (g.isCorrect && !q.errata && st.settings.autoAdvance && quizState.index < quizState.filtered.length - 1) {
-        setTimeout(() => {
-          quizState.index += 1;
-          saveLastPos();
-          renderQuizView(container);
-        }, 650);
-      }
+      applyGradedOutcome(q, letter, g, container);
     } else {
       if (quizState.pendingMulti.has(letter)) quizState.pendingMulti.delete(letter);
       else quizState.pendingMulti.add(letter);
@@ -404,8 +453,7 @@ export function createQuizController({ data, store, ui }) {
     const choice = [...quizState.pendingMulti].sort().join("");
     const g = gradeObjectiveAnswer(q, choice, store.getState().settings.gradingMode);
     quizState.pendingMulti.clear();
-    store.recordAnswer(q.id, choice, g.isCorrect);
-    renderQuizView(container);
+    applyGradedOutcome(q, choice, g, container);
   }
 
   function saveLastPos() {
@@ -415,10 +463,13 @@ export function createQuizController({ data, store, ui }) {
   }
 
   function stepQuestion(delta, container) {
-    const next = quizState.index + delta;
-    if (next < 0 || next >= quizState.filtered.length) return;
-    quizState.index = next;
+    const nextIdx = quizState.index + delta;
+    if (nextIdx < 0 || nextIdx >= quizState.filtered.length) return;
+    const targetId = quizState.filtered[nextIdx]?.id;
+    cancelAutoAdvance();
+    quizState.sessionPinnedId = null;
     quizState.pendingMulti.clear();
+    refreshFiltered(targetId);
     saveLastPos();
     renderQuizView(container);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -460,6 +511,8 @@ export function createQuizController({ data, store, ui }) {
 
     container.querySelectorAll("[data-qstatus]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        cancelAutoAdvance();
+        quizState.sessionPinnedId = null;
         quizState.status = btn.getAttribute("data-qstatus");
         quizState.index = 0;
         quizState.pendingMulti.clear();
@@ -470,6 +523,8 @@ export function createQuizController({ data, store, ui }) {
     const topicSel = container.querySelector("#quizTopicSelect");
     if (topicSel) {
       topicSel.addEventListener("change", () => {
+        cancelAutoAdvance();
+        quizState.sessionPinnedId = null;
         quizState.topicId = Number(topicSel.value);
         quizState.index = 0;
         quizState.pendingMulti.clear();
@@ -478,6 +533,8 @@ export function createQuizController({ data, store, ui }) {
     }
 
     container.querySelector("#btnClearPrinciple")?.addEventListener("click", () => {
+      cancelAutoAdvance();
+      quizState.sessionPinnedId = null;
       quizState.principleId = 0;
       quizState.index = 0;
       renderQuizView(container);
@@ -514,6 +571,7 @@ export function createQuizController({ data, store, ui }) {
     container.querySelector("#btnToggleAuto")?.addEventListener("click", () => {
       const cur = store.getState().settings.autoAdvance;
       store.updateSetting("autoAdvance", !cur);
+      ui.toast(!cur ? "已开启：答对自动跳下一题，答错停看解析" : "已关闭自动跳题（每题均停留看解析）");
       renderQuizView(container);
     });
 
@@ -534,6 +592,7 @@ export function createQuizController({ data, store, ui }) {
     container.querySelector("#btnRedoOne")?.addEventListener("click", () => {
       const q = getCurrentQuestion();
       if (!q) return;
+      cancelAutoAdvance();
       store.clearAnswer(q.id);
       quizState.pendingMulti.clear();
       renderQuizView(container);
@@ -587,8 +646,11 @@ export function createQuizController({ data, store, ui }) {
 
     grid.querySelectorAll("[data-sheet-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        quizState.index = Number(btn.getAttribute("data-sheet-idx"));
+        const targetId = quizState.filtered[Number(btn.getAttribute("data-sheet-idx"))]?.id;
+        cancelAutoAdvance();
+        quizState.sessionPinnedId = null;
         quizState.pendingMulti.clear();
+        refreshFiltered(targetId);
         saveLastPos();
         ui.closeSheet();
         renderQuizView(container);
@@ -1045,5 +1107,6 @@ export function createQuizController({ data, store, ui }) {
     renderMockView,
     handleKeyDown,
     stopTimer,
+    cancelAutoAdvance,
   };
 }

@@ -7,7 +7,7 @@ export const STORAGE_KEY = "marxism_review_state_v1";
 
 export function defaultState() {
   return {
-    version: 1,
+    version: 2,
     answers: {},      // { [qid]: { choice: "A"|"AB", isCorrect: boolean, ts: number } }
     wrongIds: {},     // { [qid]: true }
     bookmarks: {},    // { [qid]: true } (supports S/M/E IDs)
@@ -17,7 +17,7 @@ export function defaultState() {
       theme: "light",           // "light" | "dark"
       dedup: true,              // conservative dedup mode
       reciteMode: false,        // show answers & explanations immediately
-      autoAdvance: false,       // auto jump to next question after correct single-choice
+      autoAdvance: true,        // auto jump to next question after correct single/multi answer
       gradingMode: "dual",      // "dual" | "official" | "textbook"
       clozeHidden: true,        // cloze recitation hidden by default when enabled
       disclaimerAck: false,     // auto-show disclaimer modal once on first visit
@@ -33,8 +33,14 @@ export function defaultState() {
 function mergeState(parsed) {
   const base = defaultState();
   if (!parsed || typeof parsed !== "object") return base;
+  const incomingSettings = parsed.settings && typeof parsed.settings === "object" ? { ...parsed.settings } : {};
+  const incomingVersion = Number(parsed.version || 1);
+  // Migrate v1 -> v2: enable new default auto-advance on correct answers (single & multi)
+  if (incomingVersion < 2) {
+    incomingSettings.autoAdvance = true;
+  }
   return {
-    version: 1,
+    version: 2,
     answers: parsed.answers && typeof parsed.answers === "object" ? { ...parsed.answers } : {},
     wrongIds: parsed.wrongIds && typeof parsed.wrongIds === "object" ? { ...parsed.wrongIds } : {},
     bookmarks: parsed.bookmarks && typeof parsed.bookmarks === "object" ? { ...parsed.bookmarks } : {},
@@ -42,7 +48,7 @@ function mergeState(parsed) {
     mockHistory: Array.isArray(parsed.mockHistory) ? parsed.mockHistory.slice(0, 30) : [],
     settings: {
       ...base.settings,
-      ...(parsed.settings && typeof parsed.settings === "object" ? parsed.settings : {}),
+      ...incomingSettings,
     },
     lastPos: {
       ...base.lastPos,

@@ -440,8 +440,8 @@ function renderTools(container) {
         </div>
         <div class="setting-row">
           <div>
-            <div class="setting-title">单选答对自动跳下一题</div>
-            <div class="setting-desc">答错或遇到含勘误提示的题目时仍会停留，方便阅读解析</div>
+            <div class="setting-title">答对自动跳下一题（单选 / 多选通用）</div>
+            <div class="setting-desc">选对自动进入下一题，做错或遇到含勘误提示的题目则停在当前页并展开解析</div>
           </div>
           <input type="checkbox" id="chkToolsAutoAdv" ${st.settings.autoAdvance ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--accent);" />
         </div>
@@ -496,6 +496,7 @@ function renderTools(container) {
         </div>
         <div class="disclaimer-section-title">核心功能小指南</div>
         <ul class="disclaimer-guide-list">
+          <li><strong>答对自动跳题（默认开启）：</strong>单选、多选通用——选对时绿标轻提示并自动切到下一题，<strong>做错时停在当前题并展开完整解析</strong>，同时自动收进错题本（刷题页顶栏可随时开关）。</li>
           <li><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；需要按原题号核对时关闭即可。</li>
           <li><strong>背题模式：</strong>开启后直接高亮正确答案并展开教材解析，不用逐题点选，适合考前速览。</li>
           <li><strong>勘误题（双标提醒）：</strong>对原题库与 2023 版教材答案有分歧的题目同时标出原答案（防机考踩坑）与教材核对建议。</li>
@@ -508,6 +509,26 @@ function renderTools(container) {
           <li><strong>隐私、独立存储与清空：</strong>本站为纯静态页面，不注册、不上传任何个人数据。每个人的进度均保存在各自设备浏览器本地，同学间完全独立、同设备再次打开自动续接；清理缓存会重置本地进度，可在本页随时导出 JSON 备份或清空重刷。</li>
           <li><strong>纠错与调整：</strong>如发现题目错漏或解析不妥欢迎联系作者修正；若涉及版权或其他不便公开之处，告知后将第一时间调整或下线。</li>
         </ol>
+      </section>
+
+      <section class="sheet">
+        <div class="section-heading">
+          <span>更新日志</span>
+          <span class="badge badge-cobalt">当前 v1.1.0</span>
+        </div>
+        <div class="kb-item-block" style="padding-top:4px;">
+          <h4 class="kb-item-heading" style="font-size:14.5px;">v1.1.0（2026-12-27）</h4>
+          <ul class="kb-points" style="font-size:13.8px;">
+            <li><strong>新增「答对自动跳题 / 答错停看解析」（默认开启，单选与多选通用）：</strong>选对后绿标轻提示并自动进入下一题；做错后自动停留在当前题并完整展开教材解析、同步收入错题本；含勘误提醒题仍停留提示防踩坑。</li>
+            <li><strong>优化「未做」筛选体验：</strong>在「未做」筛选下做错题目时不再被立即移出列表，可从容看完解析后再手动进入下一题；刷题页顶栏新增「答对跳题 开/关」快捷切换按钮（桌面端与手机端均可见）。</li>
+          </ul>
+        </div>
+        <div class="kb-item-block">
+          <h4 class="kb-item-heading" style="font-size:14.5px;">v1.0.0（2026-12-23）</h4>
+          <ul class="kb-points" style="font-size:13.8px;">
+            <li>首版发布：收录 361 单选 + 351 多选 + 106 材料分析题全量解析与答案、15 专题精讲与 17 核心原理挖空背诵、50 分钟真实期末配比模拟测验、原题库双标勘误、A4 打印精编讲义及单文件离线版。</li>
+          </ul>
+        </div>
       </section>
 
       <section class="sheet" style="text-align:center;">
@@ -550,7 +571,7 @@ function renderTools(container) {
 
   container.querySelector("#chkToolsAutoAdv")?.addEventListener("change", (ev) => {
     store.updateSetting("autoAdvance", ev.target.checked);
-    toast(ev.target.checked ? "已开启单选答对自动跳题" : "已关闭自动跳题");
+    toast(ev.target.checked ? "已开启：答对自动跳下一题，答错停看解析" : "已关闭自动跳题");
   });
 
   container.querySelector("#btnToolsTheme").addEventListener("click", () => {
@@ -609,6 +630,7 @@ function navigate(view, opts = {}) {
   if (currentView === "mock" && view !== "mock") {
     quizCtrl?.stopTimer();
   }
+  quizCtrl?.cancelAutoAdvance?.();
   currentView = view;
   syncActiveNav(view);
   const stage = document.getElementById("mainStage");

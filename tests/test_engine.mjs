@@ -7,6 +7,7 @@ import {
   scoreMockExam,
   renderClozeSegments,
   globalSearch,
+  decideAutoAdvance,
 } from "../js/engine.js";
 import { createStore } from "../js/store.js";
 
@@ -222,4 +223,60 @@ test("store.clearAnswersByType resets selected type while keeping bookmarks and 
   assert.equal(st.getState().answers["M1"].choice, "AB");
   assert.equal(st.getState().bookmarks["S1"], true);
   assert.equal(st.getState().essayStatus["E1"], "mastered");
+});
+
+test("store defaults autoAdvance to true and migrates v1 state to v2 preserving answers", () => {
+  const fresh = createStore(makeMemoryStorage());
+  assert.equal(fresh.getState().settings.autoAdvance, true);
+
+  const legacyStorage = makeMemoryStorage();
+  legacyStorage.setItem(
+    "marxism_review_state_v1",
+    JSON.stringify({
+      version: 1,
+      answers: { S1: { choice: "B", isCorrect: true, ts: 1 } },
+      settings: { autoAdvance: false, theme: "dark" },
+    })
+  );
+  const migrated = createStore(legacyStorage);
+  assert.equal(migrated.getState().version, 2);
+  assert.equal(migrated.getState().settings.autoAdvance, true);
+  assert.equal(migrated.getState().settings.theme, "dark");
+  assert.equal(migrated.getState().answers.S1.choice, "B");
+
+  // Once on v2, explicitly disabling autoAdvance persists as false
+  migrated.updateSetting("autoAdvance", false);
+  const reloaded = createStore(legacyStorage);
+  assert.equal(reloaded.getState().settings.autoAdvance, false);
+});
+
+test("decideAutoAdvance advances on correct single/multi, stays and explains on wrong/errata/last", () => {
+  const qSingle = { id: "S1", type: "single", errata: null };
+  const qMulti = { id: "M1", type: "multi", errata: null };
+  const qErr = { id: "S91", type: "single", errata: "原题库勘误" };
+
+  assert.deepEqual(
+    decideAutoAdvance(qSingle, { isCorrect: true }, { autoAdvance: true, reciteMode: false }, true),
+    { shouldAdvance: true, showExplanation: false, reason: "correct" }
+  );
+  assert.deepEqual(
+    decideAutoAdvance(qMulti, { isCorrect: true }, { autoAdvance: true, reciteMode: false }, true),
+    { shouldAdvance: true, showExplanation: false, reason: "correct" }
+  );
+  assert.deepEqual(
+    decideAutoAdvance(qSingle, { isCorrect: false }, { autoAdvance: true, reciteMode: false }, true),
+    { shouldAdvance: false, showExplanation: true, reason: "wrong" }
+  );
+  assert.deepEqual(
+    decideAutoAdvance(qErr, { isCorrect: true }, { autoAdvance: true, reciteMode: false }, true),
+    { shouldAdvance: false, showExplanation: true, reason: "errata" }
+  );
+  assert.deepEqual(
+    decideAutoAdvance(qSingle, { isCorrect: true }, { autoAdvance: true, reciteMode: false }, false),
+    { shouldAdvance: false, showExplanation: true, reason: "last" }
+  );
+  assert.deepEqual(
+    decideAutoAdvance(qSingle, { isCorrect: true }, { autoAdvance: false, reciteMode: false }, true),
+    { shouldAdvance: false, showExplanation: true, reason: "disabled" }
+  );
 });

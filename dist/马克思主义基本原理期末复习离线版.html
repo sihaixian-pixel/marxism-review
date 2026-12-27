@@ -1048,6 +1048,22 @@ button.stat-cell:hover {
   color: var(--ink-muted);
 }
 
+/* Auto-Advance Banner */
+.auto-advance-bar {
+  margin-top: 16px;
+  padding: 11px 15px;
+  border-radius: var(--radius-md);
+  background: var(--green-soft);
+  border: 1px solid var(--green-border);
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: fadeReveal 140ms var(--ease);
+}
+
 /* Explanation Panel */
 .explanation-box {
   margin-top: 22px;
@@ -1958,10 +1974,6 @@ button.stat-cell:hover {
     font-size: 13.5px;
   }
 
-  .quiz-nav-bar #btnToggleAuto {
-    display: none;
-  }
-
   .shortcut-bar { display: none; }
 
   .mobile-tabbar {
@@ -2240,6 +2252,7 @@ button.stat-cell:hover {
     <div class="disclaimer-body">
       <div class="disclaimer-section-title">一、核心功能小指南</div>
       <ul class="disclaimer-guide-list">
+        <li><strong>答对自动跳题（默认开启）：</strong>单选、多选通用——选对时绿标轻提示并自动切到下一题，<strong>做错时停在当前题并展开完整解析</strong>，同时自动收进错题本（刷题页顶栏可随时开关）。</li>
         <li><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；需要按原题号逐题核对时可随时关闭。</li>
         <li><strong>背题模式：</strong>开启后直接高亮正确答案并展开完整教材解析，不用逐题点选，适合考前快速浏览背诵。</li>
         <li><strong>勘误题（双标提醒）：</strong>标出原题库答案与 2023 版教材有分歧的题目，同时给出原答案（防机考按原题库判分）和教材核对建议。</li>
@@ -2279,7 +2292,7 @@ const STORAGE_KEY = "marxism_review_state_v1";
 
 function defaultState() {
   return {
-    version: 1,
+    version: 2,
     answers: {},      // { [qid]: { choice: "A"|"AB", isCorrect: boolean, ts: number } }
     wrongIds: {},     // { [qid]: true }
     bookmarks: {},    // { [qid]: true } (supports S/M/E IDs)
@@ -2289,7 +2302,7 @@ function defaultState() {
       theme: "light",           // "light" | "dark"
       dedup: true,              // conservative dedup mode
       reciteMode: false,        // show answers & explanations immediately
-      autoAdvance: false,       // auto jump to next question after correct single-choice
+      autoAdvance: true,        // auto jump to next question after correct single/multi answer
       gradingMode: "dual",      // "dual" | "official" | "textbook"
       clozeHidden: true,        // cloze recitation hidden by default when enabled
       disclaimerAck: false,     // auto-show disclaimer modal once on first visit
@@ -2305,8 +2318,14 @@ function defaultState() {
 function mergeState(parsed) {
   const base = defaultState();
   if (!parsed || typeof parsed !== "object") return base;
+  const incomingSettings = parsed.settings && typeof parsed.settings === "object" ? { ...parsed.settings } : {};
+  const incomingVersion = Number(parsed.version || 1);
+  // Migrate v1 -> v2: enable new default auto-advance on correct answers (single & multi)
+  if (incomingVersion < 2) {
+    incomingSettings.autoAdvance = true;
+  }
   return {
-    version: 1,
+    version: 2,
     answers: parsed.answers && typeof parsed.answers === "object" ? { ...parsed.answers } : {},
     wrongIds: parsed.wrongIds && typeof parsed.wrongIds === "object" ? { ...parsed.wrongIds } : {},
     bookmarks: parsed.bookmarks && typeof parsed.bookmarks === "object" ? { ...parsed.bookmarks } : {},
@@ -2314,7 +2333,7 @@ function mergeState(parsed) {
     mockHistory: Array.isArray(parsed.mockHistory) ? parsed.mockHistory.slice(0, 30) : [],
     settings: {
       ...base.settings,
-      ...(parsed.settings && typeof parsed.settings === "object" ? parsed.settings : {}),
+      ...incomingSettings,
     },
     lastPos: {
       ...base.lastPos,
@@ -2517,6 +2536,29 @@ function gradeObjectiveAnswer(question, userChoice, gradingMode = "dual") {
     missed,
     wrongPicked,
   };
+}
+
+/**
+ * Decide whether answering a question should auto-advance to the next question or stay to show explanation.
+ * Applies to both single-choice and multi-choice questions.
+ */
+function decideAutoAdvance(question, gradeResult, settings = {}, hasNext = false) {
+  if (settings.reciteMode) {
+    return { shouldAdvance: false, showExplanation: true, reason: "recite" };
+  }
+  if (!settings.autoAdvance) {
+    return { shouldAdvance: false, showExplanation: true, reason: "disabled" };
+  }
+  if (!gradeResult?.isCorrect) {
+    return { shouldAdvance: false, showExplanation: true, reason: "wrong" };
+  }
+  if (question?.errata) {
+    return { shouldAdvance: false, showExplanation: true, reason: "errata" };
+  }
+  if (!hasNext) {
+    return { shouldAdvance: false, showExplanation: true, reason: "last" };
+  }
+  return { shouldAdvance: true, showExplanation: false, reason: "correct" };
 }
 
 function filterQuestions(questions, filters = {}, progress = {}) {
@@ -2780,6 +2822,9 @@ function createQuizController({ data, store, ui }) {
     pendingMulti: new Set(),
     filtered: [],
     showHelp: false,
+    autoAdvanceTimer: null,
+    autoAdvancingId: null,
+    sessionPinnedId: null,
   };
 
   // Mock exam state (default matches real exam: 9×2 + 8×4 + 2×25 = 100 pts, 50 min)
@@ -2805,10 +2850,18 @@ function createQuizController({ data, store, ui }) {
     },
   };
 
+  function cancelAutoAdvance() {
+    if (quizState.autoAdvanceTimer) {
+      clearTimeout(quizState.autoAdvanceTimer);
+      quizState.autoAdvanceTimer = null;
+    }
+    quizState.autoAdvancingId = null;
+  }
+
   function refreshFiltered(preserveId = null) {
     const src = quizState.mode === "single" ? data.singles : data.multis;
     const st = store.getState();
-    quizState.filtered = filterQuestions(
+    const list = filterQuestions(
       src,
       {
         dedup: st.settings.dedup,
@@ -2818,6 +2871,16 @@ function createQuizController({ data, store, ui }) {
       },
       st
     );
+    // Keep the just-answered question pinned on screen (e.g., wrong answer under "未做" filter) until user steps away
+    if (quizState.sessionPinnedId && !list.some((q) => q.id === quizState.sessionPinnedId)) {
+      const pinned = src.find((q) => q.id === quizState.sessionPinnedId);
+      if (pinned) {
+        const insertAt = list.findIndex((q) => q.num > pinned.num);
+        if (insertAt === -1) list.push(pinned);
+        else list.splice(insertAt, 0, pinned);
+      }
+    }
+    quizState.filtered = list;
     if (preserveId) {
       const idx = quizState.filtered.findIndex((q) => q.id === preserveId);
       if (idx >= 0) {
@@ -2831,6 +2894,8 @@ function createQuizController({ data, store, ui }) {
   }
 
   function openQuiz(mode, opts = {}) {
+    cancelAutoAdvance();
+    quizState.sessionPinnedId = null;
     quizState.mode = mode;
     quizState.topicId = opts.topicId ?? 0;
     quizState.principleId = opts.principleId ?? 0;
@@ -2886,6 +2951,9 @@ function createQuizController({ data, store, ui }) {
           <button type="button" class="toggle-chip ${dedup ? "on" : ""}" id="btnToggleDedup" title="仅合并题干与选项实质相同的纯重复题">
             <span class="toggle-dot"></span>去重精刷 ${dedup ? "开" : "关"}
           </button>
+          <button type="button" class="toggle-chip ${autoAdvance ? "on" : ""}" id="btnToggleAuto" title="选对自动跳下一题，做错停留并显示解析">
+            <span class="toggle-dot"></span>答对跳题 ${autoAdvance ? "开" : "关"}
+          </button>
           <button type="button" class="toggle-chip ${reciteMode ? "on" : ""}" id="btnToggleRecite" title="背题模式直接亮出答案与解析">
             <span class="toggle-dot"></span>背题模式 ${reciteMode ? "开" : "关"}
           </button>
@@ -2897,6 +2965,7 @@ function createQuizController({ data, store, ui }) {
       ${
         quizState.showHelp
           ? `<div class="help-callout">
+              <div><strong>答对跳题：</strong>默认开启（单选、多选均生效）。选对时绿标轻提示并自动跳到下一题；<strong>做错时自动停在当前题并展开完整解析</strong>，同时收入错题本；遇到含勘误双标提醒的题目也会停留以便查看。</div>
               <div><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；想按原题号逐题对照时关闭即可。</div>
               <div><strong>背题模式：</strong>开启后直接高亮正确答案并展开全部教材解析，不用逐题点选，适合考前快速浏览背诵。</div>
               <div><strong>勘误题：</strong>原题库答案与 2023 版教材有分歧的题目会同时显示原答案（防机考踩坑）和教材核对建议。</div>
@@ -3023,8 +3092,12 @@ function createQuizController({ data, store, ui }) {
       `
       : "";
 
-    const explanationHtml = showResult
-      ? `
+    const isAutoAdvancingThis = quizState.autoAdvancingId === q.id;
+    const explanationHtml =
+      showResult && isAutoAdvancingThis
+        ? `<div class="auto-advance-bar">✓ 回答正确，正在自动进入下一题…</div>`
+        : showResult
+        ? `
         <div class="explanation-box">
           ${errataHtml}
           <div class="answer-summary-row">
@@ -3057,7 +3130,7 @@ function createQuizController({ data, store, ui }) {
           </div>
         </div>
       `
-      : "";
+        : "";
 
     const multiActionHtml =
       !isSingle && !showResult
@@ -3104,11 +3177,6 @@ function createQuizController({ data, store, ui }) {
           <button type="button" class="btn btn-outline" id="btnPrevQ" ${quizState.index <= 0 ? "disabled" : ""}>上一题</button>
           <div class="quiz-nav-center">
             <button type="button" class="btn btn-soft btn-sm" id="btnOpenSheet">题卡 ${quizState.index + 1} / ${quizState.filtered.length}</button>
-            ${
-              isSingle
-                ? `<button type="button" class="btn-ghost-sm" id="btnToggleAuto" title="答对后自动跳下一题">${autoAdvance ? "自动跳题:开" : "自动跳题:关"}</button>`
-                : ""
-            }
           </div>
           <button type="button" class="btn btn-primary" id="btnNextQ" ${
             quizState.index >= quizState.filtered.length - 1 ? "disabled" : ""
@@ -3125,6 +3193,37 @@ function createQuizController({ data, store, ui }) {
     attachSwipe(container.querySelector("#quizCardSwipe"));
   }
 
+  function applyGradedOutcome(q, choice, g, container) {
+    cancelAutoAdvance();
+    const st = store.getState();
+    const nextItem = quizState.filtered[quizState.index + 1] || null;
+    const decision = decideAutoAdvance(q, g, st.settings, Boolean(nextItem));
+
+    // Pin current question so filtered views (like "未做") never drop it prematurely
+    quizState.sessionPinnedId = q.id;
+    store.recordAnswer(q.id, choice, g.isCorrect);
+
+    if (decision.shouldAdvance && nextItem) {
+      quizState.autoAdvancingId = q.id;
+      renderQuizView(container);
+      const targetNextId = nextItem.id;
+      quizState.autoAdvanceTimer = setTimeout(() => {
+        quizState.autoAdvanceTimer = null;
+        quizState.autoAdvancingId = null;
+        quizState.sessionPinnedId = null;
+        refreshFiltered(targetNextId);
+        saveLastPos();
+        renderQuizView(container);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }, 420);
+    } else {
+      renderQuizView(container);
+      if (decision.reason === "last") {
+        ui.toast("回答正确！已完成当前筛选的最后一题");
+      }
+    }
+  }
+
   function handleSelectOption(letter, container) {
     const q = getCurrentQuestion();
     if (!q) return;
@@ -3133,15 +3232,7 @@ function createQuizController({ data, store, ui }) {
 
     if (q.type === "single") {
       const g = gradeObjectiveAnswer(q, letter, st.settings.gradingMode);
-      store.recordAnswer(q.id, letter, g.isCorrect);
-      renderQuizView(container);
-      if (g.isCorrect && !q.errata && st.settings.autoAdvance && quizState.index < quizState.filtered.length - 1) {
-        setTimeout(() => {
-          quizState.index += 1;
-          saveLastPos();
-          renderQuizView(container);
-        }, 650);
-      }
+      applyGradedOutcome(q, letter, g, container);
     } else {
       if (quizState.pendingMulti.has(letter)) quizState.pendingMulti.delete(letter);
       else quizState.pendingMulti.add(letter);
@@ -3155,8 +3246,7 @@ function createQuizController({ data, store, ui }) {
     const choice = [...quizState.pendingMulti].sort().join("");
     const g = gradeObjectiveAnswer(q, choice, store.getState().settings.gradingMode);
     quizState.pendingMulti.clear();
-    store.recordAnswer(q.id, choice, g.isCorrect);
-    renderQuizView(container);
+    applyGradedOutcome(q, choice, g, container);
   }
 
   function saveLastPos() {
@@ -3166,10 +3256,13 @@ function createQuizController({ data, store, ui }) {
   }
 
   function stepQuestion(delta, container) {
-    const next = quizState.index + delta;
-    if (next < 0 || next >= quizState.filtered.length) return;
-    quizState.index = next;
+    const nextIdx = quizState.index + delta;
+    if (nextIdx < 0 || nextIdx >= quizState.filtered.length) return;
+    const targetId = quizState.filtered[nextIdx]?.id;
+    cancelAutoAdvance();
+    quizState.sessionPinnedId = null;
     quizState.pendingMulti.clear();
+    refreshFiltered(targetId);
     saveLastPos();
     renderQuizView(container);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3211,6 +3304,8 @@ function createQuizController({ data, store, ui }) {
 
     container.querySelectorAll("[data-qstatus]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        cancelAutoAdvance();
+        quizState.sessionPinnedId = null;
         quizState.status = btn.getAttribute("data-qstatus");
         quizState.index = 0;
         quizState.pendingMulti.clear();
@@ -3221,6 +3316,8 @@ function createQuizController({ data, store, ui }) {
     const topicSel = container.querySelector("#quizTopicSelect");
     if (topicSel) {
       topicSel.addEventListener("change", () => {
+        cancelAutoAdvance();
+        quizState.sessionPinnedId = null;
         quizState.topicId = Number(topicSel.value);
         quizState.index = 0;
         quizState.pendingMulti.clear();
@@ -3229,6 +3326,8 @@ function createQuizController({ data, store, ui }) {
     }
 
     container.querySelector("#btnClearPrinciple")?.addEventListener("click", () => {
+      cancelAutoAdvance();
+      quizState.sessionPinnedId = null;
       quizState.principleId = 0;
       quizState.index = 0;
       renderQuizView(container);
@@ -3265,6 +3364,7 @@ function createQuizController({ data, store, ui }) {
     container.querySelector("#btnToggleAuto")?.addEventListener("click", () => {
       const cur = store.getState().settings.autoAdvance;
       store.updateSetting("autoAdvance", !cur);
+      ui.toast(!cur ? "已开启：答对自动跳下一题，答错停看解析" : "已关闭自动跳题（每题均停留看解析）");
       renderQuizView(container);
     });
 
@@ -3285,6 +3385,7 @@ function createQuizController({ data, store, ui }) {
     container.querySelector("#btnRedoOne")?.addEventListener("click", () => {
       const q = getCurrentQuestion();
       if (!q) return;
+      cancelAutoAdvance();
       store.clearAnswer(q.id);
       quizState.pendingMulti.clear();
       renderQuizView(container);
@@ -3338,8 +3439,11 @@ function createQuizController({ data, store, ui }) {
 
     grid.querySelectorAll("[data-sheet-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        quizState.index = Number(btn.getAttribute("data-sheet-idx"));
+        const targetId = quizState.filtered[Number(btn.getAttribute("data-sheet-idx"))]?.id;
+        cancelAutoAdvance();
+        quizState.sessionPinnedId = null;
         quizState.pendingMulti.clear();
+        refreshFiltered(targetId);
         saveLastPos();
         ui.closeSheet();
         renderQuizView(container);
@@ -3796,6 +3900,7 @@ function createQuizController({ data, store, ui }) {
     renderMockView,
     handleKeyDown,
     stopTimer,
+    cancelAutoAdvance,
   };
 }
 
@@ -4889,8 +4994,8 @@ function renderTools(container) {
         </div>
         <div class="setting-row">
           <div>
-            <div class="setting-title">单选答对自动跳下一题</div>
-            <div class="setting-desc">答错或遇到含勘误提示的题目时仍会停留，方便阅读解析</div>
+            <div class="setting-title">答对自动跳下一题（单选 / 多选通用）</div>
+            <div class="setting-desc">选对自动进入下一题，做错或遇到含勘误提示的题目则停在当前页并展开解析</div>
           </div>
           <input type="checkbox" id="chkToolsAutoAdv" ${st.settings.autoAdvance ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--accent);" />
         </div>
@@ -4945,6 +5050,7 @@ function renderTools(container) {
         </div>
         <div class="disclaimer-section-title">核心功能小指南</div>
         <ul class="disclaimer-guide-list">
+          <li><strong>答对自动跳题（默认开启）：</strong>单选、多选通用——选对时绿标轻提示并自动切到下一题，<strong>做错时停在当前题并展开完整解析</strong>，同时自动收进错题本（刷题页顶栏可随时开关）。</li>
           <li><strong>去重精刷：</strong>自动合并题库中题干与选项完全重复的原题（单选 361→353 题，多选 351→345 题），不隐藏含不同干扰项的变式题；需要按原题号核对时关闭即可。</li>
           <li><strong>背题模式：</strong>开启后直接高亮正确答案并展开教材解析，不用逐题点选，适合考前速览。</li>
           <li><strong>勘误题（双标提醒）：</strong>对原题库与 2023 版教材答案有分歧的题目同时标出原答案（防机考踩坑）与教材核对建议。</li>
@@ -4957,6 +5063,26 @@ function renderTools(container) {
           <li><strong>隐私、独立存储与清空：</strong>本站为纯静态页面，不注册、不上传任何个人数据。每个人的进度均保存在各自设备浏览器本地，同学间完全独立、同设备再次打开自动续接；清理缓存会重置本地进度，可在本页随时导出 JSON 备份或清空重刷。</li>
           <li><strong>纠错与调整：</strong>如发现题目错漏或解析不妥欢迎联系作者修正；若涉及版权或其他不便公开之处，告知后将第一时间调整或下线。</li>
         </ol>
+      </section>
+
+      <section class="sheet">
+        <div class="section-heading">
+          <span>更新日志</span>
+          <span class="badge badge-cobalt">当前 v1.1.0</span>
+        </div>
+        <div class="kb-item-block" style="padding-top:4px;">
+          <h4 class="kb-item-heading" style="font-size:14.5px;">v1.1.0（2026-12-27）</h4>
+          <ul class="kb-points" style="font-size:13.8px;">
+            <li><strong>新增「答对自动跳题 / 答错停看解析」（默认开启，单选与多选通用）：</strong>选对后绿标轻提示并自动进入下一题；做错后自动停留在当前题并完整展开教材解析、同步收入错题本；含勘误提醒题仍停留提示防踩坑。</li>
+            <li><strong>优化「未做」筛选体验：</strong>在「未做」筛选下做错题目时不再被立即移出列表，可从容看完解析后再手动进入下一题；刷题页顶栏新增「答对跳题 开/关」快捷切换按钮（桌面端与手机端均可见）。</li>
+          </ul>
+        </div>
+        <div class="kb-item-block">
+          <h4 class="kb-item-heading" style="font-size:14.5px;">v1.0.0（2026-12-23）</h4>
+          <ul class="kb-points" style="font-size:13.8px;">
+            <li>首版发布：收录 361 单选 + 351 多选 + 106 材料分析题全量解析与答案、15 专题精讲与 17 核心原理挖空背诵、50 分钟真实期末配比模拟测验、原题库双标勘误、A4 打印精编讲义及单文件离线版。</li>
+          </ul>
+        </div>
       </section>
 
       <section class="sheet" style="text-align:center;">
@@ -4999,7 +5125,7 @@ function renderTools(container) {
 
   container.querySelector("#chkToolsAutoAdv")?.addEventListener("change", (ev) => {
     store.updateSetting("autoAdvance", ev.target.checked);
-    toast(ev.target.checked ? "已开启单选答对自动跳题" : "已关闭自动跳题");
+    toast(ev.target.checked ? "已开启：答对自动跳下一题，答错停看解析" : "已关闭自动跳题");
   });
 
   container.querySelector("#btnToolsTheme").addEventListener("click", () => {
@@ -5058,6 +5184,7 @@ function navigate(view, opts = {}) {
   if (currentView === "mock" && view !== "mock") {
     quizCtrl?.stopTimer();
   }
+  quizCtrl?.cancelAutoAdvance?.();
   currentView = view;
   syncActiveNav(view);
   const stage = document.getElementById("mainStage");

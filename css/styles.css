@@ -1038,6 +1038,22 @@ button.stat-cell:hover {
   color: var(--ink-muted);
 }
 
+/* Auto-Advance Banner */
+.auto-advance-bar {
+  margin-top: 16px;
+  padding: 11px 15px;
+  border-radius: var(--radius-md);
+  background: var(--green-soft);
+  border: 1px solid var(--green-border);
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: fadeReveal 140ms var(--ease);
+}
+
 /* Explanation Panel */
 .explanation-box {
   margin-top: 22px;
@@ -1946,10 +1962,6 @@ button.stat-cell:hover {
     white-space: nowrap;
     padding: 8px 14px;
     font-size: 13.5px;
-  }
-
-  .quiz-nav-bar #btnToggleAuto {
-    display: none;
   }
 
   .shortcut-bar { display: none; }

@@ -65,6 +65,29 @@ export function gradeObjectiveAnswer(question, userChoice, gradingMode = "dual")
   };
 }
 
+/**
+ * Decide whether answering a question should auto-advance to the next question or stay to show explanation.
+ * Applies to both single-choice and multi-choice questions.
+ */
+export function decideAutoAdvance(question, gradeResult, settings = {}, hasNext = false) {
+  if (settings.reciteMode) {
+    return { shouldAdvance: false, showExplanation: true, reason: "recite" };
+  }
+  if (!settings.autoAdvance) {
+    return { shouldAdvance: false, showExplanation: true, reason: "disabled" };
+  }
+  if (!gradeResult?.isCorrect) {
+    return { shouldAdvance: false, showExplanation: true, reason: "wrong" };
+  }
+  if (question?.errata) {
+    return { shouldAdvance: false, showExplanation: true, reason: "errata" };
+  }
+  if (!hasNext) {
+    return { shouldAdvance: false, showExplanation: true, reason: "last" };
+  }
+  return { shouldAdvance: true, showExplanation: false, reason: "correct" };
+}
+
 export function filterQuestions(questions, filters = {}, progress = {}) {
   const answers = progress.answers || {};
   const wrongIds = progress.wrongIds || {};
